@@ -61,3 +61,11 @@
 .pickup-message{max-width:85%;justify-self:start;margin:0;padding:7px 11px;background:white;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .pickup-message.sent{justify-self:end;background:#d6ebd6}.pickup-message span{display:block;font-size:.72rem;font-weight:800;color:#315844}
 @media(max-width:480px){#bottom button{min-width:0;padding-inline:1px;font-size:.65rem}}
+
+.location-menu{display:grid;gap:8px}.location-menu h3{margin:12px 0 2px}
+.location-choice{display:flex;align-items:flex-start;gap:12px;width:100%;text-align:left;padding:12px;border:1px solid var(--swipe-edge);border-radius:12px;background:#fff;color:var(--swipe-ink)}
+.location-choice>span{min-width:0;overflow-wrap:anywhere}
+.location-choice strong,.location-choice small{display:block}.location-choice small{margin-top:3px;color:#496559}
+#addressMap{height:270px;margin:0}
+#location{max-width:clamp(95px,30vw,210px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:420px){.top #location{font-size:.72rem}}
