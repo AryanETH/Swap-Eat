@@ -233,8 +233,8 @@ export function createDiscovery({escape, icon, pickupTime, getPhotos, onChange, 
     card.onlostpointercapture = () => {if (gesture) resetGesture();};
   }
 
-  function collection(root, items, user, requests, media) {
-    const ready = item => available(item) && item.owner !== user?.uid &&
+  function collection(root, items, user, requests, media, inRange) {
+    const ready = item => available(item) && inRange(item) && item.owner !== user?.uid &&
       !requests.some(request => request.listing === item.id && request.buyer === user?.uid);
     const listingById = new Map(items.map(item => [item.id, item]));
     const activeBasket = [...basket].map(id => listingById.get(id)).filter(item => item && ready(item));
@@ -251,7 +251,7 @@ export function createDiscovery({escape, icon, pickupTime, getPhotos, onChange, 
           <div class="actions">${item ? `<button class="secondary" data-item="${escape(id)}">Details</button>` : ''}
           ${canRequest ? isBasket ? `<button class="primary" data-request="${escape(id)}">Review pickup</button>`
             : `<button class="primary" data-save-action="add" data-listing="${escape(id)}" ${basket.has(id) ? 'disabled' : ''}>${basket.has(id) ? 'In basket' : 'Add to basket'}</button>`
-            : '<span class="muted">Unavailable to request</span>'}
+            : '<span class="muted">'+(item && available(item) && !inRange(item) ? 'Outside your 3 km pickup area' : 'Unavailable to request')+'</span>'}
           <button class="secondary" data-save-action="${isBasket ? 'remove-basket' : 'remove-saved'}" data-listing="${escape(id)}">Remove</button></div></div></article>`;
       }).join('');
     }
