@@ -19,7 +19,7 @@ const freshDemo = () => ({listings: demoItems.map(([title, category, mode, area,
   id:'sample-'+i,title,category,mode,area,servings,price,photo,owner:'sample',provider:i%2?'Kitchen':'Community',
   pickup:new Date(Date.now()+(3+i)*hour).toISOString(),createdAt:Date.now()-i*60000,
   ingredients:['Rice, vegetables, spices','Wheat bread, vegetables, cheese','Wheat flour, yeast, salt','Bananas','Mixed leafy greens','Wheat, milk, eggs, cocoa'][i],
-  status:'available',location:demoLocations[i]
+  status:'available',location:demoLocations[i],diet:'Veg'
 })), requests:[]});
 function demoRead(){
   try {
@@ -104,10 +104,10 @@ export async function getProfile(){
   const snapshot=await F.getDoc(ref('profiles',currentUser.uid));
   return snapshot.exists()?snapshot.data():null;
 }
-export async function saveProfile(name,phone){
+export async function saveProfile(name,phone,providerInfo={}){
   phone=phone.trim();
   if(!/^[+0-9 ()-]{7,20}$/.test(phone))throw new Error('Enter a valid phone number.');
-  await F.setDoc(ref('profiles',currentUser.uid),{name,phone});
+  await F.setDoc(ref('profiles',currentUser.uid),{name,phone,...providerInfo},{merge:true});
   await A.updateProfile(auth.currentUser,{displayName:name});
 }
 export async function logout(){ await initialization; return A.signOut(auth); }
