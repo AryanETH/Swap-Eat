@@ -1,6 +1,6 @@
-import * as data from './data.js?v=hyperlocal-1';
-import {createMap,distance,encodePhotos,inPickupRange,validPoint,pickupRadiusKm} from './nearby.js?v=hyperlocal-1';
-import {createDiscovery} from './discovery.js?v=hyperlocal-1';
+import * as data from './data.js?v=provider-1';
+import {createMap,distance,encodePhotos,inPickupRange,validPoint,pickupRadiusKm,defaultPickupDeadline,directionsUrl} from './nearby.js?v=provider-1';
+import {createDiscovery} from './discovery.js?v=provider-1';
 
 const paths={
   swap:'M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4',
@@ -14,13 +14,21 @@ const paths={
   food:'M4 14h16m-15 0a7 7 0 0 1 14 0M2 18h20m-10-11V5',
   time:'M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   arrow:'M4 12h15m-6-6 6 6-6 6',
-  chevron:'m6 9 6 6 6-6'
+  chevron:'m6 9 6 6 6-6',
+  navigation:'M3 11 21 3l-8 18-2-8-8-2Z',
+  leaf:'M20 4c-8 0-13 3-13 9a4 4 0 0 0 4 4c6 0 9-5 9-13ZM4 20l9-9',
+  plate:'M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm3 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+  store:'M3 9l2-5h14l2 5v3H3V9Zm2 3v8h14v-8M9 20v-5h6v5',
+  camera:'M4 7h4l2-2h4l2 2h4v12H4ZM15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  locate:'M12 2v4m0 12v4M2 12h4m12 0h4M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z'
 };
 const icon=(name)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[name]+'"/></svg>';
 const $=(id)=>document.getElementById(id);
 const escape=(value)=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const categories=['Meals','Bakery','Produce'];
 const modes=['Share','Swap','Deal'];
+const providers=['Community','Kitchen','Restaurant','Café','Store'];
+const diets=['Veg','Non-veg'];
 const dashboardCategories=[
   ['Meals','Meals','1546833999-b9f581a1996d'],
   ['Bakery','Bakery','1509440159596-0249088772ff'],
@@ -152,7 +160,7 @@ function addAddress(){
   form('Add address','<label>Address label<input name="label" type="text" required maxlength="90" placeholder="e.g. Home, New Market"></label>'+
     '<p class="muted">Zoom to your area and tap the map to place a pin.</p>'+
     '<div id="addressMap" class="map picker" aria-label="Choose a saved address on the map"></div>'+
-    '<button type="button" class="secondary" data-action="address-location">Pin my current location</button>'+
+    '<button type="button" class="secondary" data-action="address-location">'+icon('locate')+' Pin my current location</button>'+
     '<p id="addressStatus" role="status" class="muted">No address pin selected.</p>',
     'Save address',async values=>{
       const label=values.label.trim();
@@ -173,19 +181,58 @@ function setAddressPin({lat,lng}){
   $('addressStatus').textContent='Address pin selected.';
 }
 
-function useDevicePin(statusId,setPin){
+function useDevicePin(statusId,setPin,onLocated){
   if (!navigator.geolocation) throw new Error('GPS is unavailable in this browser.');
   const status=$(statusId);
   status.textContent='Finding your current location…';
   navigator.geolocation.getCurrentPosition(({coords})=>{
     if (!status.isConnected || !dialog.open) return;
-    setPin({lat:coords.latitude,lng:coords.longitude});
-    picker?.setView([coords.latitude,coords.longitude],16);
+    const point={lat:coords.latitude,lng:coords.longitude};
+    if (!validPoint(point)) {
+      status.textContent='This GPS fix could not be used. Choose a point on the map.';
+      return;
+    }
+    setPin(point);
+    picker?.setView([point.lat,point.lng],16);
+    onLocated?.(point,status);
   },()=>{
     if (status.isConnected) status.textContent='GPS could not find you. Choose a point on the map.';
   },{enableHighAccuracy:true,maximumAge:0,timeout:15000});
 }
 
+function recentPickupAddress(point) {
+  try {
+    const saved=JSON.parse(localStorage.getItem('swap-eat-pickup-address:'+user.uid));
+    if (typeof saved?.label==='string' && validPoint(saved.point) && distance(point,saved.point)<=.075) return saved.label;
+  } catch {}
+  return '';
+}
+function rememberPickupAddress(point,label) {
+  try {
+    localStorage.setItem('swap-eat-pickup-address:'+user.uid,JSON.stringify({point,label}));
+  } catch {}
+}
+function prefillPickupAddress(point,status) {
+  const field=$('pickupAddress');
+  if (field.value.trim()) return;
+  field.value=recentPickupAddress(point);
+  status.textContent=field.value
+    ? 'Reused your last pickup address nearby. You can edit it.'
+    : 'GPS pin selected. Enter the public pickup address.';
+}
+function dietBadge(diet){
+  const variant=diet==='Veg'?'veg':diet==='Non-veg'?'nonveg':'unknown';
+  const label=variant==='unknown'?'Diet not specified':diet;
+  return '<span class="diet-badge diet-'+variant+'">'+icon(variant==='veg'?'leaf':'plate')+escape(label)+'</span>';
+}
+function mapDirections(item,styling=''){
+  const url=directionsUrl(item?.location);
+  return url?'<a class="pickup-directions '+styling+'" href="'+escape(url)+'" target="_blank" rel="noopener noreferrer">'+
+    icon('navigation')+' Directions</a>':'';
+}
+function listingExpiry(item){
+  return '<span class="listing-expiry">'+icon('time')+' Expires '+escape(shortTime(item.pickup))+'</span>';
+}
 const find=(id)=>listings.find(l=>l.id===id);
 const available=(item)=>item?.status==='available' && Date.parse(item.pickup)>Date.now();
 const money=(item)=>item.mode==='Deal'?'₹'+item.price:modeText[item.mode];
@@ -196,7 +243,7 @@ const matchQueue = [];
 let stopChat;
 let chatRequestId;
 const discovery = createDiscovery({
-  escape, icon, pickupTime:shortTime, getPhotos:data.getPhotos, available,
+  escape, icon, getPhotos:data.getPhotos, available, dietBadge, mapDirections, listingExpiry,
   onChange(message) {
     if (browseView()) results();
     if (view === 'saved') renderSaved();
@@ -305,19 +352,20 @@ function pickupCard(item,explore) {
     return '<article class="card"><button class="card-open" data-item="'+escape(item.id)+'">'+media(item)+
       '<div class="card-body"><h3>'+escape(item.title)+'</h3><span class="line">'+icon('pin')+
       escape(item.area)+' · '+escape(item.providerName||item.provider)+' · '+km+'</span><div class="card-bottom">'+
-      '<span class="line">'+icon('time')+shortTime(item.pickup)+'</span><span class="price">'+
-      (item.status==='reserved'?'Already requested':money(item))+'</span></div></div></button></article>';
+      '<span class="price">'+(item.status==='reserved'?'Already requested':money(item))+'</span></div>'+
+      '<div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+'</div></div></button>'+
+      mapDirections(item,'card-directions')+'</article>';
   }
   const status=item.status==='reserved'?'Already requested':money(item);
   return '<article class="card dashboard-card"><button class="card-open" data-item="'+escape(item.id)+'">'+media(item)+
     '<span class="card-body"><strong class="dashboard-card-title">'+escape(item.title)+'</strong>'+
     '<span class="dashboard-card-place"><span>'+escape(item.providerName||item.provider)+' · '+escape(item.area)+'</span><strong>'+km+'</strong></span>'+
-    '<span class="dashboard-card-meta"><span>'+icon('time')+escape(shortTime(item.pickup))+'</span><strong class="pickup-offer">'+escape(status)+'</strong></span>'+
-    '</span></button></article>';
+    '<span class="dashboard-card-meta">'+dietBadge(item.diet)+'<strong class="pickup-offer">'+escape(status)+'</strong></span>'+
+    listingExpiry(item)+'</span></button>'+mapDirections(item,'card-directions')+'</article>';
 }
 function renderPickupGrid(output,items){
   const explore=view==='dashboard';
-  const signature=JSON.stringify([explore,items.map(item=>[item.id,item.title,item.area,item.provider,item.providerName,item.photo,item.photoCount,item.status,item.mode,item.price,item.pickup,distance(position,item.location).toFixed(1)])]);
+  const signature=JSON.stringify([explore,items.map(item=>[item.id,item.title,item.area,item.provider,item.providerName,item.photo,item.photoCount,item.status,item.mode,item.price,item.diet,item.pickup,item.location.lat,item.location.lng,distance(position,item.location).toFixed(1)])]);
   if (gridPresentation.get(output)===signature) return;
   gridPresentation.set(output,signature);
   const previousRail=$('pickupRail')?.scrollLeft||0;
@@ -463,7 +511,7 @@ function myRequests(){
     return '<div class="row"><div><strong>'+escape(r.title)+'</strong><p class="muted">'+date(r.pickup)+'</p>'+(r.message?'<p>'+escape(r.message)+'</p>':'')+pickupProgress(closed?'unavailable':r.status)+pickupDetails(r)+(r.status==='accepted'?'<p class="match-phone" data-request-phone="'+escape(r.id)+'">Loading contact…</p>':'')+'</div><div class="actions"><span class="badge">'+status+'</span>'+
     (['accepted','collected'].includes(r.status)?'<button class="secondary" data-chat="'+id+'">Pickup chat</button>':'')+
     (r.status==='accepted' && received?'<button class="primary" data-collected="'+id+'">Mark collected</button>':'')+
-    (r.status==='accepted' && !received?'<button class="secondary" data-match="'+id+'">View pickup</button>':'')+
+    (r.status==='accepted' && !received?'<button class="secondary" data-match="'+id+'">View pickup</button>'+mapDirections(listing,'secondary'):'')+
     (r.status==='accepted' && received?'<button class="secondary" data-release="'+id+'">Reopen listing</button>':'')+(r.status==='pending'?(received?(!closed?'<button class="primary" data-accept="'+id+'">Accept</button>':'')+'<button class="secondary" data-response="declined" data-id="'+id+'">Decline</button>':'<button class="secondary" data-response="cancelled" data-id="'+id+'">Cancel</button>'):'')+'</div></div>';
   }).join(''):'<div class="empty">No '+requestTab+' requests.</div>'));
 }
@@ -575,7 +623,7 @@ function account(mode='signin', resume){
     form('Profile','<label>Phone number<input name="phone" type="tel" required value="'+escape(profile?.phone||'')+'"></label><label>Name<input name="name" maxlength="60" required value="'+escape(user.displayName||'')+'"></label><label>Email<input value="'+escape(user.email)+'" readonly></label>','Save profile',async({name,phone})=>{
       name=name.trim();
       if(!name)throw new Error('Enter your name.');
-      await data.saveProfile(name,phone);profile={name,phone};dialog.close();toast('Profile updated');resume?.();
+      await data.saveProfile(name,phone);profile={...profile,name,phone:phone.trim()};dialog.close();toast('Profile updated');resume?.();
     },'<a class="secondary support-link" href="mailto:swapeatmail@gmail.com">Contact support</a><button type="button" class="secondary" data-action="logout">Sign out</button>');
     return;
   }
@@ -597,29 +645,57 @@ function account(mode='signin', resume){
     toast(reset?'If this email has an account, a reset link will be sent.':'Signed in');
   },'<button type="button" class="secondary" data-auth="'+(sign?'signup':'signin')+'">'+(sign?'Create account':'Back to sign in')+'</button>'+(!reset?'<button type="button" class="secondary" data-action="google">Continue with Google</button>':'')+(sign?'<button type="button" class="secondary" data-auth="reset">Forgot password?</button>':''));
 }
+function setupProvider(){
+  const name=profile?.providerName||profile?.name||user.displayName||'';
+  form('Set up your provider profile','<label><span class="field-label">'+icon('store')+' Provider type</span><select name="provider" required>'+
+    '<option value="">Choose provider type</option>'+options(providers,profile?.provider)+'</select></label>'+
+    '<label><span class="field-label">'+icon('user')+' Public display name</span><input name="providerName" required maxlength="60" value="'+escape(name)+'"></label>'+
+    (data.isDemo?'':'<label>Contact number<input name="phone" type="tel" required value="'+escape(profile?.phone||'')+'"></label>'),
+    'Continue to listing',async values=>{
+      const providerName=values.providerName.trim();
+      if (!providerName || !providers.includes(values.provider)) throw new Error('Enter a provider name and choose a type.');
+      const next={provider:values.provider,providerName};
+      if (!data.isDemo) {
+        const accountName=(profile?.name||user.displayName||providerName).slice(0,60);
+        const phone=values.phone.trim();
+        await data.saveProfile(accountName,phone,next);
+        profile={...profile,name:accountName,phone,...next};
+      } else profile={...profile,...next};
+      post();
+    });
+}
 function post(){
   if(!user){afterSignIn=post;account();return;}
-  if(!data.isDemo&&!profile?.phone){toast('Add your phone number in your profile first.');account();return;}
+  if(!profile?.provider||!profile?.providerName||(!data.isDemo&&!profile?.phone)){setupProvider();return;}
   pickupPin=null;
-  form('List food','<div class="listing-fields"><label>Food name<input name="title" required maxlength="70" placeholder="e.g. Vegetable biryani" list="foodSuggestions"></label><datalist id="foodSuggestions">'+foodNames.map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
+  form('List food','<div class="listing-fields"><label><span class="field-label">'+icon('food')+' Food name</span><input name="title" required maxlength="70" placeholder="e.g. Vegetable biryani" list="foodSuggestions"></label><datalist id="foodSuggestions">'+foodNames.map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
   '<div class="pair"><label>Category<select name="category">'+options(categories)+'</select></label><label>Offer<select name="mode"><option value="Share">Free share</option><option value="Swap">Swap</option><option value="Deal">Paid deal</option></select></label></div>'+
-  '<div class="pair"><label>Neighbourhood<input name="area" required maxlength="90" placeholder="e.g. Civil Lines, Raipur"></label><label>Provider<select name="provider">'+options(['Community','Kitchen','Restaurant','Café','Store'])+'</select></label></div>'+
+  '<div class="pair"><label><span class="field-label">'+icon('plate')+' Food type</span><select name="diet" required><option value="">Select Veg or Non-veg</option>'+options(diets)+'</select></label>'+
+    '<label><span class="field-label">'+icon('store')+' Provider type</span><select name="provider">'+options(providers,profile.provider)+'</select></label></div>'+
   '<div class="pair"><label>Quantity<input type="number" name="servings" required min="0.01" max="10000" step="0.01" value="1"></label><label>Unit<select name="unit"><option>servings</option><option>pieces</option><option>kg</option><option>g</option><option>litres</option><option>ml</option></select></label><label>Price in ₹<input type="number" inputmode="decimal" name="price" min="0" max="10000" step="0.01" value="0"></label></div>'+
-  '<label>Pickup deadline<input type="datetime-local" name="pickup" required></label>'+
-  '<label>Photos (up to 3)<input id="photos" type="file" accept="image/*" multiple></label><div id="photoList" class="muted" aria-live="polite"></div>'+
-  '</div><div class="listing-location"><label>Public pickup point <span class="muted">Tap the map to place a pin.</span></label><div id="pickupMap" class="map picker" aria-label="Pick a public pickup point"></div><button type="button" class="secondary" data-action="pickup-location">Use my current location</button><div id="pinStatus" class="muted" role="status">No pickup pin selected.</div>'+
+  '<label><span class="field-label">'+icon('time')+' Listing expiry</span><input type="datetime-local" name="pickup" required value="'+defaultPickupDeadline()+'">'+
+    '<small class="muted">Defaults to two hours from now. You can change the pickup deadline.</small></label>'+
+  '<label><span class="field-label">'+icon('camera')+' Photos (up to 3)</span><input id="photos" type="file" accept="image/*" multiple></label><div id="photoList" class="muted" aria-live="polite"></div>'+
+  '</div><div class="listing-location"><label><span class="field-label">'+icon('pin')+' Public pickup address</span><input id="pickupAddress" name="area" required maxlength="90" placeholder="e.g. Civil Lines, Raipur"></label>'+
+    '<p class="muted">Tap the map or use GPS to set the public pickup point. Check the editable address before publishing.</p>'+
+    '<div id="pickupMap" class="map picker" aria-label="Pick a public pickup point"></div>'+
+    '<button type="button" class="secondary" data-action="pickup-location">'+icon('locate')+' Use current location</button>'+
+    '<div id="pinStatus" class="muted" role="status">No pickup pin selected.</div>'+
   '<label>Ingredients and allergens<textarea name="ingredients" maxlength="400" rows="2" placeholder="List ingredients and known allergens"></textarea></label></div>',
   'Publish listing',async values=>{
     const pickup=new Date(values.pickup);
     if(!values.title.trim()) throw new Error('Enter a food name.');
-    if(!values.area.trim()) throw new Error('Enter the public pickup neighbourhood.');
+    if(!values.area.trim()) throw new Error('Enter the public pickup address.');
+    if(!diets.includes(values.diet))throw new Error('Choose Veg or Non-veg.');
     if(!Number.isFinite(pickup.getTime())||pickup.getTime()<=Date.now()) throw new Error('Choose a future pickup deadline.');
-    if(!pickupPin)throw new Error('Select a public pickup point on the map.');
+    const pickupPoint=pickupPin;
+    if(!pickupPoint)throw new Error('Select a public pickup point on the map.');
     const price=Number(values.price||0);
     const mode=price>0?'Deal':values.mode;
     if(mode==='Deal'&&price<=0)throw new Error('Enter a price above ₹0 for this deal.');
     const photos=await encodePhotos($('photos').files);
-    await data.publish({...values,mode,photos,location:pickupPin,area:values.area.trim(),providerName:user.displayName||values.provider,title:values.title.trim(),ingredients:values.ingredients.trim(),servings:Number(values.servings),price, pickup:pickup.toISOString(),pickupAt:pickup.getTime()});
+    await data.publish({...values,mode,photos,location:pickupPoint,area:values.area.trim(),providerName:profile.providerName,title:values.title.trim(),ingredients:values.ingredients.trim(),servings:Number(values.servings),price, pickup:pickup.toISOString(),pickupAt:pickup.getTime()});
+    rememberPickupAddress(pickupPoint,values.area.trim());
     dialog.close();go('listings');toast('Listing published');
   });
   const listingForm=$('modal').querySelector('form');
@@ -655,7 +731,7 @@ function details(item){
   const call=available(item)&&nearbyListing(item)&&item.owner!==user?.uid
     ? requested?'<span class="badge">Request sent</span>':'<button class="primary" data-request="'+escape(item.id)+'">'+(item.mode==='Swap'?'Offer a swap':'Request food')+'</button>'
     : '<span class="badge">'+(available(item)&&item.owner===user?.uid?'Your listing':available(item)?'Outside your 3 km pickup area':'Unavailable')+'</span>';
-  modal(item.title,media(item,'modal-photo')+'<div id="listingPhotos" class="photo-gallery"></div><div class="stack"><div class="line">'+icon('pin')+escape(item.area)+' · '+escape(item.providerName||item.provider)+(item.providerName?' · '+escape(item.provider):'')+'</div><div class="line">'+icon('time')+'Pickup by '+date(item.pickup)+'</div><div class="line">'+icon('food')+item.servings+' '+escape(item.unit||'servings')+' · '+money(item)+'</div><div><strong>Ingredients and allergens</strong><p class="detail">'+escape(item.ingredients)+'</p></div>'+call+'</div>');
+  modal(item.title,media(item,'modal-photo')+'<div id="listingPhotos" class="photo-gallery"></div><div class="stack"><div class="line">'+icon('pin')+escape(item.area)+' · '+escape(item.providerName||item.provider)+(item.providerName?' · '+escape(item.provider):'')+'</div><div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+'</div><div class="line">'+icon('food')+item.servings+' '+escape(item.unit||'servings')+' · '+money(item)+'</div><div><strong>Ingredients and allergens</strong><p class="detail">'+escape(item.ingredients)+'</p></div><div class="actions">'+call+mapDirections(item,'secondary')+'</div></div>');
   const gallery=$('listingPhotos');
   data.getPhotos(item).then(photos=>{
     if(!gallery.isConnected)return;
@@ -769,7 +845,7 @@ document.addEventListener('click',async e=>{
       if(!window.L){toast('Map is unavailable. Try reloading.');return;}
       showMap=!showMap;results();
     }
-    if(d.action==='pickup-location')useDevicePin('pinStatus',setPickup);
+    if(d.action==='pickup-location')useDevicePin('pinStatus',setPickup,prefillPickupAddress);
     if(d.action==='google'){
       btn.disabled=true;
       try{
