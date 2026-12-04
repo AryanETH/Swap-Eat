@@ -332,7 +332,7 @@ function tickExpiryCountdowns(){
 const find=(id)=>listings.find(l=>l.id===id);
 const available=(item)=>item?.status==='available' && Date.parse(item.pickup)>Date.now();
 const money=(item)=>item.mode==='Deal'?'₹'+item.price:modeText[item.mode];
-let browseLayout = 'swipe';
+let homeLayout = 'swipe';
 let maxPrice = '';
 let dietFilter = '';
 let offerFilter = '';
@@ -420,32 +420,35 @@ function dashboard(){
   ((window.SpeechRecognition||window.webkitSpeechRecognition)?'<button class="chip voice-button" data-action="voice" aria-label="Voice search" aria-pressed="false">'+icon('mic')+'</button>':'')+
   '<button class="veg-switch" type="button" data-action="veg-only" role="switch" aria-checked="false" aria-label="Veg only">'+
   '<span class="diet-symbol" aria-hidden="true"></span><span>Veg only</span><span class="veg-track" aria-hidden="true"></span></button></div>'+
-  '<div class="browse-actions"><div class="market-switch" aria-label="Browse layout"><button data-layout="swipe">Swipe</button><button data-layout="grid">Grid</button></div>'+
+  '<div class="browse-actions">'+(explore?'':'<div class="market-switch" aria-label="Browse layout"><button data-layout="swipe">Swipe</button><button data-layout="grid">Grid</button></div>')+
   '<button class="chip browse-filter" data-action="filters" id="filterButton" aria-haspopup="dialog">'+icon('filter')+' Filters</button>'+
   '<button class="chip" data-action="sort-sheet" id="quickSort" aria-haspopup="dialog">'+icon('sort')+' Sort by</button></div>'+
   '<div class="chips browse-location"><button class="chip" data-action="choose-location" id="marketLocation"></button></div>'+
   (explore?'':'</div></details>')+
-  '<section id="radiusTools" class="radius-tools" hidden><label for="radiusSlider">Search radius</label>'+
+  (explore?'<section id="radiusTools" class="radius-tools" hidden><label for="radiusSlider">Search radius</label>'+
   '<input id="radiusSlider" type="range" min="100" max="3000" step="100" value="'+radiusMeters+'">'+
   '<output for="radiusSlider" id="radiusValue">'+radiusText()+'</output>'+
   '<button type="button" class="chip radius-toggle" data-action="map" id="mapToggle" aria-controls="liveMap"></button></section>'+
-  '<div id="liveMap" class="map" aria-label="Live food pickup map"></div>'+(explore?dashboardCategoryPicker():'')+'<div id="results"></div></section>';
+  '<div id="liveMap" class="map" aria-label="Live food pickup map"></div>'+dashboardCategoryPicker():'')+
+  '<div id="results"></div></section>';
   $('search').value=search;
   $('search').oninput=e=>{search=e.target.value;results();};
-  const slider=$('radiusSlider');
-  slider.oninput=()=>{
-    radiusMeters=Number(slider.value);
-    draggingRadius=true;
-    showMap=true;
-    results();
-  };
-  const settle=()=>{
-    if (!draggingRadius) return;
-    draggingRadius=false;
-    updateRadiusStroke();
-  };
-  slider.onchange=settle;slider.onblur=settle;slider.onpointercancel=settle;slider.onpointerup=settle;
-  slider.onkeyup=settle;
+  if(explore){
+    const slider=$('radiusSlider');
+    slider.oninput=()=>{
+      radiusMeters=Number(slider.value);
+      draggingRadius=true;
+      showMap=true;
+      results();
+    };
+    const settle=()=>{
+      if (!draggingRadius) return;
+      draggingRadius=false;
+      updateRadiusStroke();
+    };
+    slider.onchange=settle;slider.onblur=settle;slider.onpointercancel=settle;slider.onpointerup=settle;
+    slider.onkeyup=settle;
+  }
   results();
 }
 function listMatches(filters){
@@ -512,14 +515,16 @@ function results(){
   const comparisons={new:(a,b)=>b.createdAt-a.createdAt,soon:(a,b)=>Date.parse(a.pickup)-Date.parse(b.pickup),price:(a,b)=>a.price-b.price,near:(a,b)=>distance(position,a.location)-distance(position,b.location)};
   items.sort(comparisons[sort]);
   const mapEl=$('liveMap');
-  mapEl.hidden=!showMap || !position;
-  $('radiusTools').hidden=!position;
-  $('radiusValue').value=radiusText();
-  $('mapToggle').disabled=!position;
-  $('mapToggle').textContent=showMap?'Hide map':'Show map';
-  $('mapToggle').setAttribute('aria-pressed',String(showMap));
+  if(mapEl){
+    mapEl.hidden=!showMap || !position;
+    $('radiusTools').hidden=!position;
+    $('radiusValue').value=radiusText();
+    $('mapToggle').disabled=!position;
+    $('mapToggle').textContent=showMap?'Hide map':'Show map';
+    $('mapToggle').setAttribute('aria-pressed',String(showMap));
+    if(showMap && position && window.L) renderMap(items,mapEl);
+  }
   $('marketLocation').textContent=position?'Within '+radiusText()+' · '+locationLabel():'Set pickup search location';
-  if(showMap && position && window.L) renderMap(items,mapEl);
   $('market').querySelectorAll('[data-filter]').forEach(button=>{
     button.setAttribute('aria-pressed',String(filterActive(button.dataset.filter)));
   });
@@ -529,19 +534,19 @@ function results(){
   $('quickSort').innerHTML=icon('sort')+' '+(sort==='new'?'Sort by':sortLabels[sort]);
   $('quickSort').setAttribute('aria-label','Sort by: '+sortLabels[sort]);
   $('count').textContent=items.length+' '+(items.length===1?'listing':'listings');
-  document.querySelectorAll('[data-layout]').forEach(button => {
-    button.setAttribute('aria-pressed', String(button.dataset.layout === browseLayout));
+  $('market').querySelectorAll('[data-layout]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.layout === homeLayout));
   });
   const output = $('results');
   if (!position) {
     gridPresentation.delete(output);
     output.classList.remove('swipe-results');
     output.onclick=null;
-    output.innerHTML='<div class="swipe-empty"><h2>Choose a search location</h2><button class="primary" data-action="add-address">'+
-      icon('pin')+' Choose on map</button></div>';
+    output.innerHTML='<div class="swipe-empty"><h2>Choose a search location</h2><button class="primary" data-action="choose-location">'+
+      icon('pin')+' Choose location</button></div>';
     return;
   }
-  if (browseLayout === 'swipe') {
+  if (view === 'home' && homeLayout === 'swipe') {
     gridPresentation.delete(output);
     if (!output.classList.contains('swipe-results')) output.replaceChildren();
     output.classList.add('swipe-results');
@@ -965,7 +970,7 @@ function render(){
 function navigate(){
   const route=location.hash.slice(1);
   const next=route==='explore'?'dashboard':['profile','admin','notifications'].includes(route)||nav.some(n=>n[0]===route)?route:'home';
-  if(next!==view){clearNotificationListeners();stopRegistrationCamera?.();marketMap?.remove();marketMap=null;radius=null;radiusOutline=null;view=next;if(browseView())browseLayout=view==='home'?'swipe':'grid'; $('main').replaceChildren();window.scrollTo(0,0);}
+  if(next!==view){clearNotificationListeners();stopRegistrationCamera?.();marketMap?.remove();marketMap=null;radius=null;radiusOutline=null;draggingRadius=false;view=next;if(view==='home')homeLayout='swipe'; $('main').replaceChildren();window.scrollTo(0,0);}
   render();
 }
 let lastSharedHash='';
@@ -1540,7 +1545,7 @@ document.addEventListener('click',async e=>{
     if(d.action==='veg-only'){dietFilter=dietFilter==='Veg'?'':'Veg';results();}
     if(d.action==='filters'||d.action==='sort-sheet') openFilters(d.action==='sort-sheet');
     if(d.tab){requestTab=d.tab;myRequests();loadMatchedPhones();}
-    if (d.layout) {browseLayout=d.layout;results();}
+    if (d.layout && view==='home') {homeLayout=d.layout;results();}
     if(d.ratePickup) ratePickup(requests.find(row=>row.id===d.ratePickup));
     if(d.reviewBusiness) reviewBusiness(d.id,d.reviewBusiness);
     if (d.chat) pickupChat(requests.find(request=>request.id===d.chat));
@@ -1570,7 +1575,7 @@ document.addEventListener('click',async e=>{
     if(d.action==='demo'||d.action==='auth')account();
     if(d.action==='post')post();
     if(d.action==='browse')go('dashboard');
-    if(d.action==='map'){
+    if(d.action==='map' && view==='dashboard'){
       if(!window.L){toast('Map is unavailable. Try reloading.');return;}
       showMap=!showMap;if(showMap)fitRadius=true;results();
     }
