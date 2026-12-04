@@ -256,7 +256,7 @@
 .swipe-pickup-meta{flex-wrap:wrap}
 
 .desktop-post[hidden],.radius-tools[hidden],.face-guide[hidden],.face-preview[hidden],.registration-form [hidden]{display:none!important}
-.radius-tools{display:grid;grid-template-columns:auto minmax(100px,1fr) 3.7rem;align-items:center;gap:10px;padding:8px 12px;background:#eef6f0;border-radius:12px;margin:8px 0}
+.radius-tools{display:grid;grid-template-columns:auto minmax(60px,1fr) auto auto;align-items:center;gap:10px;padding:8px 12px;background:#eef6f0;border-radius:12px;margin:8px 0}
 .radius-tools input{width:100%;accent-color:#235738}
 .radius-tools output{text-align:right;font-variant-numeric:tabular-nums}
 .profile-pin-map{min-height:240px}
@@ -285,3 +285,6 @@
 .address-suggestions [role=option]+[role=option]{border-top:1px solid #ecf0eb}
 .address-suggestions small,.address-suggestions [role=status]:not(:empty){display:block;padding:6px 11px;color:#4c6657}
 @media(max-width:550px){.notification-bell{width:32px;height:32px}.notification-bell svg{width:17px;height:17px}}
+
+.radius-toggle{min-height:34px;white-space:nowrap}
+@media(max-width:480px){.radius-tools{grid-template-columns:minmax(60px,1fr) auto auto;gap:6px 10px}.radius-tools label{grid-column:1/-1}.radius-toggle{padding:5px 9px}}
