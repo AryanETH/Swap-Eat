@@ -85,6 +85,26 @@ service cloud.firestore {
         active(listing);
     }
     match /requests/{id} {
+      function canReadPickupMessages() {
+        let pickup = get(requestPath(id)).data;
+        return signedIn() && pickup.status in ['accepted','collected'] &&
+          request.auth.uid in [pickup.owner,pickup.buyer];
+      }
+      match /messages/{messageId} {
+        allow read: if canReadPickupMessages();
+        allow create: if canReadPickupMessages() &&
+          get(requestPath(id)).data.status == 'accepted' &&
+          get(listingPath(get(requestPath(id)).data.listing)).data.pickupAt > request.time.toMillis() &&
+          request.resource.data.keys().hasOnly(['sender','text','sentAt']) &&
+          request.resource.data.sender == request.auth.uid &&
+          request.resource.data.text is string &&
+          request.resource.data.text.size() > 0 &&
+          request.resource.data.text.size() <= 500 &&
+          request.resource.data.sentAt == request.time;
+      }
+      allow update: if signedIn() && resource.data.owner == request.auth.uid &&
+        resource.data.status == 'accepted' && request.resource.data.status == 'collected' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
       match /contacts/{uid} {
         allow create: if signedIn() && uid == request.auth.uid &&
           request.resource.data.keys().hasOnly(['phone']) &&
