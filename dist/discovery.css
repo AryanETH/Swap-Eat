@@ -102,3 +102,22 @@
 @media(max-width:1040px){.discover-market #results>.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:700px){.discover-market #results>.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.dashboard-category-row{gap:7px}.dashboard-rail{grid-auto-columns:minmax(172px,48%);gap:10px}.dashboard-arrows .chip{min-width:36px;min-height:36px}}
 @media(max-width:370px){.dashboard-card .card-body{padding:8px}.dashboard-card-title{font-size:.91rem}.dashboard-card-place,.dashboard-card-meta{font-size:.71rem}}
+
+/* Listing food type, expiry, and pickup actions */
+.diet-badge,.listing-expiry,.field-label,.pickup-directions{display:inline-flex;align-items:center;gap:5px}
+.diet-badge{padding:3px 7px;border:1px solid transparent;border-radius:7px;font-size:.76rem;font-weight:800;white-space:nowrap}
+.diet-badge svg,.listing-expiry svg,.pickup-directions svg,.field-label svg{width:15px;height:15px}
+.diet-veg{background:#e2f3df;color:#205438;border-color:#c1dfbe}
+.diet-nonveg{background:#f9e8df;color:#853a28;border-color:#edcec2}
+.diet-unknown{background:#eeefeb;color:#45574b;border-color:#dfe5df}
+.listing-expiry{font-size:.78rem;color:#475d50;line-height:1.4}
+.listing-status-strip,.swipe-tags,.swipe-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.listing-status-strip{margin-top:5px}
+.swipe-caption .listing-expiry{color:inherit}
+.swipe-links{gap:8px}
+.swipe-links .pickup-directions{pointer-events:auto;text-decoration:none;color:#fff}
+.pickup-directions{font-size:.82rem;font-weight:800;text-decoration:none}
+.card-directions{width:max-content;margin:0 12px 12px;color:#23563b;border-radius:8px;padding:6px 8px;background:#e9f2e6}
+.card-directions:hover{background:#dcebd8}
+.field-label{font-weight:800;color:#234736}
+.listing-location button svg{width:16px;height:16px}
