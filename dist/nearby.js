@@ -1,3 +1,14 @@
+export const pickupRadiusKm = 3;
+
+export function validPoint(point) {
+  return Boolean(point) && Number.isFinite(point.lat) && Math.abs(point.lat)<=90 &&
+    Number.isFinite(point.lng) && Math.abs(point.lng)<=180;
+}
+
+export function inPickupRange(origin, pickup) {
+  return validPoint(origin) && validPoint(pickup) && distance(origin,pickup)<=pickupRadiusKm;
+}
+
 const radians = degrees => degrees * Math.PI / 180;
 export function distance(a,b){
   const h = Math.sin(radians(b.lat-a.lat)/2)**2 +
@@ -40,4 +51,37 @@ export async function encodePhotos(files){
       throw new Error('This photo could not be compressed. Choose another one.');
     }finally{ URL.revokeObjectURL(url); }
   }));
+}
+
+export function defaultPickupDeadline(now=Date.now()) {
+  const expiry=new Date(now+2*60*60*1000);
+  return new Date(expiry.getTime()-expiry.getTimezoneOffset()*60000).toISOString().slice(0,16);
+}
+
+export function directionsUrl(point) {
+  if (!validPoint(point)) return '';
+  const url=new URL('https://www.google.com/maps/dir/');
+  url.searchParams.set('api','1');
+  url.searchParams.set('destination',point.lat+','+point.lng);
+  return url.href;
+}
+
+export async function lookupDeviceAddress(point) {
+  if (!validPoint(point)) return '';
+  const url=new URL('https://api.bigdatacloud.net/data/reverse-geocode-client');
+  url.searchParams.set('latitude',point.lat);
+  url.searchParams.set('longitude',point.lng);
+  url.searchParams.set('localityLanguage','en');
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),6500);
+  try {
+    const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:controller.signal});
+    if (!response.ok) throw new Error('Address lookup is unavailable.');
+    const data=await response.json();
+    const parts=[data.locality,data.city,data.postcode]
+      .filter(value=>typeof value==='string'&&value.trim()).map(value=>value.trim());
+    return [...new Set(parts)].join(', ').slice(0,90);
+  } finally {
+    clearTimeout(timeout);
+  }
 }

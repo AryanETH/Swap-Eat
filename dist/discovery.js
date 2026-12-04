@@ -15,7 +15,7 @@ function restore() {
   }
 }
 
-export function createDiscovery({escape, icon, pickupTime, getPhotos, onChange, available}) {
+export function createDiscovery({escape, icon, getPhotos, onChange, available, dietBadge, mapDirections, listingExpiry}) {
   const {saved, basket} = restore();
   const passed = new Set();
   const history = [];
@@ -97,10 +97,11 @@ export function createDiscovery({escape, icon, pickupTime, getPhotos, onChange, 
         <button class="swipe-photo-key next" data-swipe="photo-next" aria-label="Next photo">›</button>
         <span class="swipe-stamp" aria-hidden="true"></span>
         <div class="swipe-caption">
-          <span class="swipe-tag">${escape(item.category)} · ${escape(price(item))}</span>
+          <div class="swipe-tags"><span class="swipe-tag">${escape(item.category)} · ${escape(price(item))}</span>${dietBadge(item.diet)}</div>
           <h2 id="swipe-title">${escape(item.title)}</h2>
-          <p>${place}</p><p>${escape(pickupTime(item.pickup))} · ${escape(item.servings)} ${escape(item.unit || 'servings')}</p>
-          <button class="swipe-details" data-item="${id}">Food details ${icon('arrow')}</button>
+          <p>${place}</p><p>${listingExpiry(item)} · ${escape(item.servings)} ${escape(item.unit || 'servings')}</p>
+          <div class="swipe-links"><button class="swipe-details" data-item="${id}">Food details ${icon('arrow')}</button>
+          ${mapDirections(item,'swipe-details')}</div>
         </div>
       </article>
       <div class="swipe-dock" aria-label="Listing actions">
@@ -192,7 +193,7 @@ export function createDiscovery({escape, icon, pickupTime, getPhotos, onChange, 
       finish(action, true);
     };
     card.onpointerdown = event => {
-      if (event.button !== 0 || !event.isPrimary || animating || event.target.closest('button')) return;
+      if (event.button !== 0 || !event.isPrimary || animating || event.target.closest('button,a')) return;
       gesture = {id:event.pointerId, x:event.clientX, y:event.clientY};
       card.setPointerCapture(event.pointerId);
     };
@@ -233,8 +234,8 @@ export function createDiscovery({escape, icon, pickupTime, getPhotos, onChange, 
     card.onlostpointercapture = () => {if (gesture) resetGesture();};
   }
 
-  function collection(root, items, user, requests, media) {
-    const ready = item => available(item) && item.owner !== user?.uid &&
+  function collection(root, items, user, requests, media, inRange) {
+    const ready = item => available(item) && inRange(item) && item.owner !== user?.uid &&
       !requests.some(request => request.listing === item.id && request.buyer === user?.uid);
     const listingById = new Map(items.map(item => [item.id, item]));
     const activeBasket = [...basket].map(id => listingById.get(id)).filter(item => item && ready(item));
@@ -247,11 +248,12 @@ export function createDiscovery({escape, icon, pickupTime, getPhotos, onChange, 
         return `<article class="saved-row">
           ${item ? media(item, 'saved-image') : '<div class="saved-image"></div>'}
           <div class="saved-copy"><h3>${escape(item?.title || 'Listing unavailable')}</h3>
-          <p>${item ? escape(item.area + ' · ' + price(item) + ' · ' + pickupTime(item.pickup)) : 'This listing is no longer in the feed.'}</p>
+          <p>${item ? escape(item.area + ' · ' + price(item)) : 'This listing is no longer in the feed.'}</p>
+          ${item ? '<div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+'</div>' : ''}
           <div class="actions">${item ? `<button class="secondary" data-item="${escape(id)}">Details</button>` : ''}
           ${canRequest ? isBasket ? `<button class="primary" data-request="${escape(id)}">Review pickup</button>`
             : `<button class="primary" data-save-action="add" data-listing="${escape(id)}" ${basket.has(id) ? 'disabled' : ''}>${basket.has(id) ? 'In basket' : 'Add to basket'}</button>`
-            : '<span class="muted">Unavailable to request</span>'}
+            : '<span class="muted">'+(item && available(item) && !inRange(item) ? 'Outside your 3 km pickup area' : 'Unavailable to request')+'</span>'}
           <button class="secondary" data-save-action="${isBasket ? 'remove-basket' : 'remove-saved'}" data-listing="${escape(id)}">Remove</button></div></div></article>`;
       }).join('');
     }
