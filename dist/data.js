@@ -1,5 +1,5 @@
 import {firebaseConfig} from './firebase-config.js';
-import {landfillImpactMg} from './impact.js?v=impact-1';
+import {landfillImpactMg} from './impact.js?v=pickup-impact-1';
 
 export const isDemo = !firebaseConfig;
 const demoItems = [
@@ -44,10 +44,15 @@ let listener, report, authListener, verificationListener, auth, db, A, F, stopRe
 let currentUser = isDemo ? {uid:'demo', email:'Preview account'} : null;
 let activeRequests = {sent:[],received:[]};
 let liveListings = [];
+let listingsLoaded = false;
+const loadedRequests=new Set();
 let initialization;
 const list = (name) => F.collection(db,name);
 const ref = (name,id) => F.doc(db,name,id);
-function liveEmit(){ listener?.(liveListings, [...activeRequests.sent,...activeRequests.received]); }
+function liveEmit(){
+  listener?.(liveListings,[...activeRequests.sent,...activeRequests.received],
+    {listings:listingsLoaded,requests:!currentUser||loadedRequests.size===2});
+}
 
 export function start(onData,onUser,onError,onVerified){
   listener=onData; report=onError; authListener=onUser; verificationListener=onVerified;
@@ -67,6 +72,7 @@ async function connect(){
   db=F.getFirestore(project);
   F.onSnapshot(list('listings'),snap=>{
     liveListings=snap.docs.map(d=>({...d.data(),id:d.id}));
+    listingsLoaded=true;
     liveEmit();
   },report);
   F.onSnapshot(F.query(list('providerReviews'),F.where('status','==','approved')),
@@ -76,6 +82,7 @@ async function connect(){
     stopRequests=[];
     currentUser=user;
     activeRequests={sent:[],received:[]};
+    loadedRequests.clear();
     authListener(user);
     liveEmit();
     if(!user) return;
@@ -83,6 +90,7 @@ async function connect(){
       const query=F.query(list('requests'),F.where(field,'==',user.uid));
       stopRequests.push(F.onSnapshot(query,snap=>{
         activeRequests[key]=snap.docs.map(d=>({...d.data(),id:d.id}));
+        loadedRequests.add(key);
         liveEmit();
       },report));
     }
@@ -353,6 +361,9 @@ function addImpact(previous, listing, requestId, grams) {
 
 const pickupCodeMinutes = 15;
 const pickupCodePattern = /^[0-9]{8}$/;
+const pickupPinPattern = /^[0-9]{4}$/;
+const pickupAttemptLimit = 5;
+const pickupAttemptWindowMs = 15*60000;
 
 function randomPickupCode() {
   const draw = new Uint32Array(1);
@@ -392,14 +403,37 @@ export async function revealPickupCode(item) {
   return {code:saved.code,expiresAt:saved.issuedAt.toMillis()+pickupCodeMinutes*60000};
 }
 
+async function recordPickupAttempt(item,pin){
+  const target=ref('requests',item.id);
+  const attempt=F.doc(target,'handoff','manualAttempt');
+  await F.runTransaction(db,async tx=>{
+    const pickup=(await tx.get(target)).data();
+    if(pickup?.owner!==currentUser?.uid||pickup.status!=='accepted')throw new Error('This pickup is already closed.');
+    const last=(await tx.get(attempt)).data();
+    const sameWindow=last?.windowStart?.toMillis()+pickupAttemptWindowMs>Date.now();
+    if(sameWindow&&last.count>=pickupAttemptLimit)throw new Error('Too many guesses. Scan the pickup QR or try again after 15 minutes.');
+    tx.set(attempt,{pin,count:sameWindow?last.count+1:1,windowStart:sameWindow?last.windowStart:F.serverTimestamp(),attemptedAt:F.serverTimestamp()});
+  });
+}
+
 export async function completePickup(item, code, grams = null) {
-  if (!pickupCodePattern.test(code)) throw new Error('Enter the recipient’s 8-digit pickup code.');
+  const manual=pickupPinPattern.test(code);
+  if (!manual&&!pickupCodePattern.test(code)) throw new Error('Enter the recipient’s four-digit pickup code or scan their QR.');
   if (isDemo) {
     const original = cache.requests.find(request => request.id === item.id);
     if (original?.owner !== currentUser.uid || original.status !== 'accepted')
       throw new Error('This pickup is already closed.');
     const secret=cache.pickupCodes?.[item.id];
-    if (secret?.code!==code || secret.expiresAt<=Date.now()) throw new Error('Pickup code is incorrect or expired.');
+    if(manual){
+      cache.pickupAttempts??={};
+      const previous=cache.pickupAttempts[item.id];
+      const sameWindow=previous?.windowStart+pickupAttemptWindowMs>Date.now();
+      if(sameWindow&&previous.count>=pickupAttemptLimit)throw new Error('Too many guesses. Scan the pickup QR or try again after 15 minutes.');
+      cache.pickupAttempts[item.id]={windowStart:sameWindow?previous.windowStart:Date.now(),count:sameWindow?previous.count+1:1};
+      try{localStorage.setItem('swap-eat-demo-v1',JSON.stringify(cache));}catch{}
+    }
+    const expected=manual?secret?.code?.slice(0,4):secret?.code;
+    if (expected!==code || secret.expiresAt<=Date.now()) throw new Error('Pickup code is incorrect or expired.');
     const listing=cache.listings.find(entry=>entry.id===original.listing);
     if (grams !== null) {
       if (listing?.mode !== 'Swap' || listing.owner !== currentUser.uid ||
@@ -411,9 +445,11 @@ export async function completePickup(item, code, grams = null) {
     if (listing) listing.status='collected';
     original.status='collected';
     delete cache.pickupCodes[item.id];
+    if(cache.pickupAttempts)delete cache.pickupAttempts[item.id];
     demoSave();
     return;
   }
+  if(manual)await recordPickupAttempt(item,code);
   return F.runTransaction(db,async tx => {
     const target = ref('requests',item.id);
     const original = (await tx.get(target)).data();

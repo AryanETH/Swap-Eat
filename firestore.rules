@@ -97,7 +97,7 @@ service cloud.firestore {
     }
     function validListing(d) {
       return d.keys().hasOnly(['title','category','mode','provider','area','servings',
-          'price','pickup','pickupAt','ingredients','owner','status','createdAt','providerName','location','photoCount','unit','diet','publicPhone','updatedAt','cookedAt']) &&
+          'price','pickup','pickupAt','ingredients','description','owner','status','createdAt','providerName','location','photoCount','unit','diet','publicPhone','updatedAt','cookedAt']) &&
         d.title is string && d.title.size() > 0 && d.title.size() <= 70 &&
         d.category in ['Meals','Bakery','Produce'] &&
         d.mode in ['Share','Swap','Deal'] &&
@@ -117,6 +117,7 @@ service cloud.firestore {
         (!('cookedAt' in d) || (d.cookedAt is int && d.cookedAt > 0 &&
           d.cookedAt <= request.time.toMillis() && d.cookedAt < d.pickupAt)) &&
         d.ingredients is string && d.ingredients.size() <= 400 &&
+        (!('description' in d) || (d.description is string && d.description.size() <= 400)) &&
         (!('updatedAt' in d) || d.updatedAt is int) &&
         d.createdAt is int && d.owner == request.auth.uid && active(d);
     }
@@ -249,13 +250,35 @@ service cloud.firestore {
       function handoffPath(name) {
         return /databases/$(database)/documents/requests/$(id)/handoff/$(name);
       }
+      function validManualHandoff(proof, code) {
+        // Use the pre-write attempt. A failed verification still consumes its recorded attempt.
+        let attempt = get(handoffPath('manualAttempt')).data;
+        return proof.code is string && proof.code.matches('^[0-9]{4}$') &&
+          attempt.pin == proof.code && attempt.attemptedAt >= code.issuedAt &&
+          attempt.attemptedAt + duration.value(90, 's') > request.time &&
+          code.code.matches('^' + attempt.pin + '[0-9]{4}$');
+      }
       function validHandoff() {
         let proof = getAfter(handoffPath('confirmation')).data;
         let code = get(handoffPath('code')).data;
-        return proof.acknowledgedAt == request.time && proof.code == code.code &&
-          code.issuedAt + duration.value(15, 'm') > request.time;
+        return proof.acknowledgedAt == request.time &&
+          code.issuedAt + duration.value(15, 'm') > request.time &&
+          (proof.code == code.code || validManualHandoff(proof, code));
       }
       match /handoff/{entry} {
+        function ownerAttempting() {
+          let pickup = get(requestPath(id)).data;
+          let next = request.resource.data;
+          return entry == 'manualAttempt' && signedIn() &&
+            pickup.owner == request.auth.uid && pickup.buyer != request.auth.uid && pickup.status == 'accepted' &&
+            next.keys().hasOnly(['pin','count','windowStart','attemptedAt']) &&
+            next.pin is string && next.pin.matches('^[0-9]{4}$') &&
+            next.count is int && next.count >= 1 && next.count <= 5 &&
+            next.windowStart is timestamp && next.attemptedAt == request.time;
+        }
+        function firstAttempt() {
+          return request.resource.data.count == 1 && request.resource.data.windowStart == request.time;
+        }
         function buyerIssuing() {
           let pickup = get(requestPath(id)).data;
           let next = request.resource.data;
@@ -263,9 +286,17 @@ service cloud.firestore {
             pickup.status == 'accepted' && next.keys().hasOnly(['code','issuedAt']) &&
             next.code is string && next.code.matches('^[0-9]{8}$') && next.issuedAt == request.time;
         }
-        allow get: if entry == 'code' && signedIn() && get(requestPath(id)).data.buyer == request.auth.uid;
+        allow get: if signedIn() &&
+          ((entry == 'code' && get(requestPath(id)).data.buyer == request.auth.uid) ||
+           (entry == 'manualAttempt' && get(requestPath(id)).data.owner == request.auth.uid));
         allow create: if buyerIssuing();
         allow update: if buyerIssuing() && resource.data.issuedAt + duration.value(15, 'm') <= request.time;
+        allow create: if ownerAttempting() && firstAttempt();
+        allow update: if ownerAttempting() &&
+          ((resource.data.windowStart + duration.value(15, 'm') <= request.time && firstAttempt()) ||
+           (resource.data.windowStart + duration.value(15, 'm') > request.time &&
+            request.resource.data.windowStart == resource.data.windowStart &&
+            request.resource.data.count == resource.data.count + 1));
         allow create: if entry == 'confirmation' && signedIn() &&
           get(requestPath(id)).data.owner == request.auth.uid &&
           get(requestPath(id)).data.status == 'accepted' &&

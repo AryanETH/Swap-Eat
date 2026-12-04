@@ -1,10 +1,10 @@
-import * as data from './data.js?v=welcome-1';
+import * as data from './data.js?v=pickup-impact-1';
 import {bindAddressSuggestions,lookupPlaceName} from './address-search.js?v=welcome-1';
-import {mountWelcome} from './welcome.js?v=map-locate-1';
+import {mountWelcome} from './welcome.js?v=pickup-impact-1';
 import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
-import {impactSource,landfillImpactMg,listedFoodGrams} from './impact.js?v=impact-1';
+import {foodNames,impactSource,landfillImpactMg,listedFoodGrams,pickupImpact} from './impact.js?v=pickup-impact-1';
 import {createMap,getCurrentLocation,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=map-locate-1';
-import {createDiscovery} from './discovery.js?v=welcome-1';
+import {createDiscovery} from './discovery.js?v=pickup-impact-1';
 
 const paths={
   bell:'M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Zm-8 12a2 2 0 0 0 4 0',
@@ -14,6 +14,7 @@ const paths={
   explore:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   inbox:'M4 4h16v16H4zM4 13h5l1 3h4l1-3h5',
   bag:'M4 8h16l1 13H3L4 8Zm4 2V6a4 4 0 0 1 8 0v4',
+  list:'M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5',
   plus:'M12 5v14M5 12h14',
   user:'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 8 0 0 1 16 0',
   food:'M4 14h16m-15 0a7 7 0 0 1 14 0M2 18h20m-10-11V5',
@@ -51,8 +52,7 @@ const dashboardCategories=[
   ['Deal','Deals','1607958996333-41aef7caefaa']
 ];
 const gridPresentation=new WeakMap();
-const foodNames='Aloo Paratha,Paneer Paratha,Gobi Paratha,Roti,Chapati,Naan,Kulcha,Puri,Bhatura,Thepla,Dosa,Masala Dosa,Idli,Vada,Uttapam,Upma,Poha,Dhokla,Khandvi,Handvo,Pav Bhaji,Vada Pav,Samosa,Kachori, pakora,Aloo Tikki,Chole Bhature,Chole,Rajma,Dal Tadka,Dal Fry,Dal Makhani,Moong Dal,Masoor Dal,Sambar,Rasam,Kadhi,Palak Paneer,Paneer Butter Masala,Shahi Paneer,Kadai Paneer,Matar Paneer,Paneer Tikka,Malai Kofta,Aloo Gobi,Aloo Matar,Bhindi Masala,Baingan Bharta,Dum Aloo,Jeera Aloo,Mixed Vegetable,Vegetable Korma,Chana Masala,Chana Dal,Khichdi,Vegetable Pulao,Jeera Rice,Lemon Rice,Curd Rice,Tamarind Rice,Vegetable Biryani,Chicken Biryani,Egg Biryani,Chicken Curry,Butter Chicken,Tandoori Chicken,Egg Curry,Fish Curry,Mutton Curry,Momos,Noodles,Fried Rice,Manchurian,Spring Roll,Sandwich,Burger,Pizza,Salad,Curd,Raita,Chutney,Achar,Gulab Jamun,Jalebi,Rasgulla,Rasmalai,Kheer,Halwa,Gajar Halwa,Besan Ladoo,Motichoor Ladoo,Barfi,Peda,Milk,Tea,Coffee,Lassi,Buttermilk,Fresh Fruit,Banana,Apple'.split(',').map(x=>x.trim());
-const nav=[['home','Home','food'],['dashboard','Discover','explore'],['saved','Saved','bag'],['requests','Requests','inbox'],['listings','My listings','bag']];
+const nav=[['home','Home','food'],['dashboard','Discover','explore'],['saved','Saved','save'],['requests','Requests','inbox'],['listings','My listings','list']];
 const modeText={Share:'Free',Swap:'Swap',Deal:'Deal'};
 const dialog=$('dialog');
 const fmt=new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short'});
@@ -62,6 +62,7 @@ let listings=[], requests=[], user=null, view='', category='All', search='', sor
 const worldCenter = {lat:20,lng:0};
 const locationKey = 'swap-eat-saved-locations-v1';
 let profile=null,profileLoading=false,profileResume=null,stopRegistrationCamera=null;
+let authReady=false,listingsReady=false,requestsReady=false,stopPickupScanner=null;
 let marketMap, mapPins, radius, radiusOutline, userMarker, showMap=true, picker;
 let listingCamera=null,welcomeCleanup=null,welcomeKind=null,placeLookupKey='',displayPlace='';
 let listingDetailsId;
@@ -332,8 +333,6 @@ function tickExpiryCountdowns(){
 const find=(id)=>listings.find(l=>l.id===id);
 const available=(item)=>item?.status==='available' && Date.parse(item.pickup)>Date.now();
 const money=(item)=>item.mode==='Deal'?'₹'+item.price:modeText[item.mode];
-let homeLayout = 'swipe';
-let maxPrice = '';
 let dietFilter = '';
 let offerFilter = '';
 const sortLabels={new:'Newest',near:'Nearest',soon:'Pickup soon',price:'Lowest price'};
@@ -342,7 +341,7 @@ const matchQueue = [];
 let stopChat;
 let chatRequestId;
 const discovery = createDiscovery({
-  escape, icon, getPhotos:data.getPhotos, available, dietBadge, mapDirections, listingExpiry, cookedTime, publicContact, shareListingButton, verifiedBadge,
+  escape, icon, getPhotos:loadListingPhotos, available, dietBadge, mapDirections, listingExpiry, cookedTime, publicContact, shareListingButton, verifiedBadge,
   onChange(message) {
     if (browseView()) results();
     if (view === 'saved') renderSaved();
@@ -420,7 +419,7 @@ function dashboard(){
   ((window.SpeechRecognition||window.webkitSpeechRecognition)?'<button class="chip voice-button" data-action="voice" aria-label="Voice search" aria-pressed="false">'+icon('mic')+'</button>':'')+
   '<button class="veg-switch" type="button" data-action="veg-only" role="switch" aria-checked="false" aria-label="Veg only">'+
   '<span class="diet-symbol" aria-hidden="true"></span><span>Veg only</span><span class="veg-track" aria-hidden="true"></span></button></div>'+
-  '<div class="browse-actions">'+(explore?'':'<div class="market-switch" aria-label="Browse layout"><button data-layout="swipe">Swipe</button><button data-layout="grid">Grid</button></div>')+
+  '<div class="browse-actions">'+
   '<button class="chip browse-filter" data-action="filters" id="filterButton" aria-haspopup="dialog">'+icon('filter')+' Filters</button>'+
   '<button class="chip" data-action="sort-sheet" id="quickSort" aria-haspopup="dialog">'+icon('sort')+' Sort by</button></div>'+
   '<div class="chips browse-location"><button class="chip" data-action="choose-location" id="marketLocation"></button></div>'+
@@ -430,7 +429,7 @@ function dashboard(){
   '<output for="radiusSlider" id="radiusValue">'+radiusText()+'</output>'+
   '<button type="button" class="chip radius-toggle" data-action="map" id="mapToggle" aria-controls="liveMap"></button></section>'+
   '<div id="liveMap" class="map" aria-label="Live food pickup map"></div>'+dashboardCategoryPicker():'')+
-  '<div id="results"></div></section>';
+  (explore?'':'<div id="liveImpact"></div>')+'<div id="results"></div></section>';
   $('search').value=search;
   $('search').oninput=e=>{search=e.target.value;results();};
   if(explore){
@@ -458,18 +457,16 @@ function listMatches(filters){
     && (filters.category==='All'||filters.category===item.category)
     && (!filters.offer||filters.offer===item.mode)
     && (!filters.diet||filters.diet===item.diet)
-    && (!filters.budget||item.mode!=='Deal'||Number(item.price)<Number(filters.budget))
     && [item.title,item.area,item.provider,item.providerName,item.ingredients].join(' ').toLowerCase().includes(term));
 }
 function browseFilters(){
-  return {category,offer:offerFilter,diet:dietFilter,budget:maxPrice,order:sort};
+  return {category,offer:offerFilter,diet:dietFilter,order:sort};
 }
 function filterActive(value){
   return value==='All'?category==='All'&&!offerFilter:modes.includes(value)?offerFilter===value:category===value;
 }
 function openFilters(focusSort=false){
   const current=browseFilters();
-  const budgetLabels=[['','Any price'],['50','Under ₹50'],['100','Under ₹100'],['200','Under ₹200']];
   const dietOptions=[['','Any'],['Veg','Veg'],['Non-veg','Non-veg']];
   modal('Filters and sorting','<form id="browseFilterForm" class="filter-sheet-form">'+
     '<div class="filter-options">'+
@@ -480,10 +477,9 @@ function openFilters(focusSort=false){
       (key?dietBadge(key):label)+'</label>').join('')+'</div></fieldset>'+
       '<section class="filter-group filter-pair"><label>Category<select name="category">'+options(['All',...categories])+'</select></label>'+
       '<label>Offer type<select name="offer"><option value="">Any offer</option><option value="Share">Free share</option><option value="Swap">Swap</option><option value="Deal">Deal</option></select></label></section>'+
-      '<section class="filter-group"><label>Deal budget<select name="budget">'+budgetLabels.map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('')+'</select></label></section>'+
     '</div><div class="filter-footer"><button type="button" class="secondary" id="clearFilters">Clear all</button><button class="primary" type="submit" id="applyBrowseFilters">Show results</button></div></form>');
   const sheet=$('browseFilterForm');
-  const defaults={category:'All',offer:'',diet:'',budget:'',order:'new'};
+  const defaults={category:'All',offer:'',diet:'',order:'new'};
   const updateCount=()=>{
     const matches=listMatches(Object.fromEntries(new FormData(sheet))).length;
     $('applyBrowseFilters').textContent=position?'Show '+matches+' '+(matches===1?'result':'results'):'Show results';
@@ -500,7 +496,7 @@ function openFilters(focusSort=false){
   sheet.onsubmit=event=>{
     event.preventDefault();
     const next=Object.fromEntries(new FormData(sheet));
-    category=next.category;offerFilter=next.offer;dietFilter=next.diet;maxPrice=next.budget;sort=next.order;
+    category=next.category;offerFilter=next.offer;dietFilter=next.diet;sort=next.order;
     dialog.close();
     results();
   };
@@ -529,14 +525,13 @@ function results(){
     button.setAttribute('aria-pressed',String(filterActive(button.dataset.filter)));
   });
   $('market').querySelector('[data-action="veg-only"]').setAttribute('aria-checked',String(dietFilter==='Veg'));
-  const activeFilters=Number(category!=='All')+Number(Boolean(offerFilter))+Number(Boolean(dietFilter))+Number(Boolean(maxPrice));
+  const activeFilters=Number(category!=='All')+Number(Boolean(offerFilter))+Number(Boolean(dietFilter));
   $('filterButton').innerHTML=icon('filter')+' Filters'+(activeFilters?' <span class="active-filter-count">'+activeFilters+'</span>':'');
   $('quickSort').innerHTML=icon('sort')+' '+(sort==='new'?'Sort by':sortLabels[sort]);
   $('quickSort').setAttribute('aria-label','Sort by: '+sortLabels[sort]);
   $('count').textContent=items.length+' '+(items.length===1?'listing':'listings');
-  $('market').querySelectorAll('[data-layout]').forEach(button => {
-    button.setAttribute('aria-pressed', String(button.dataset.layout === homeLayout));
-  });
+  const tracker=$('liveImpact');
+  if(tracker)tracker.innerHTML=liveImpactCard();
   const output = $('results');
   if (!position) {
     gridPresentation.delete(output);
@@ -546,12 +541,12 @@ function results(){
       icon('pin')+' Choose location</button></div>';
     return;
   }
-  if (view === 'home' && homeLayout === 'swipe') {
+  if (view === 'home') {
     gridPresentation.delete(output);
     if (!output.classList.contains('swipe-results')) output.replaceChildren();
     output.classList.add('swipe-results');
     discovery.deck(output, items, user, requests, item => position && item.location
-      ? distance(position,item.location).toFixed(1)+' km' : '');
+      ? distance(position,item.location).toFixed(1)+' km' : '',listings,media);
     return;
   }
   output.classList.remove('swipe-results');
@@ -735,8 +730,11 @@ function renderRequestPhotos(main){
   for(const gallery of main.querySelectorAll('[data-request-listing]')){
     const listing=find(gallery.dataset.requestListing);
     if(!listing?.photoCount&&!listing?.photos?.length)continue;
+    const placeholder=gallery.querySelector('.media');
+    placeholder?.classList.add('thumbnail-loading');
     loadListingPhotos(listing).then(photos=>{
       if(!gallery.isConnected)return;
+      placeholder?.classList.remove('thumbnail-loading');
       const images=photos.filter(photo=>listingPhotoPattern.test(photo)).map((photo,index)=>{
         const image=new Image();
         image.alt=listing.title+' photo '+(index+1);
@@ -938,7 +936,13 @@ function updateNotifications(pickups){
       '<button class="secondary" data-item="'+escape(item.id)+'">View food</button></div>').join('');
   target.innerHTML=news||'<p class="empty">No notifications yet.</p>';
 }
+function renderLoading(){
+  if(!$('main').querySelector('.page-skeleton'))$('main').innerHTML=
+    '<section class="page-skeleton" role="status" aria-label="Loading Swap Eat"><span></span><span></span><div></div><span></span></section>';
+}
 function render(){
+  if(!authReady&&!data.isDemo){renderLoading();return;}
+  document.body.classList.remove('booting');
   const registrationGate=user&&!profileLoading&&!profile?.registered&&view!=='profile'&&view!=='admin';
   const showWelcome=!data.isDemo&&(!user||registrationGate);
   document.body.classList.toggle('welcome-mode',Boolean(showWelcome));
@@ -953,8 +957,9 @@ function render(){
     return;
   }
   if(welcomeCleanup){welcomeCleanup();welcomeCleanup=null;welcomeKind=null;$('main').replaceChildren();}
-  if(!data.isDemo&&profileLoading&&view!=='profile'){
-    $('main').textContent='Loading your account…';
+  if(!data.isDemo&&user&&(profileLoading||(!listingsReady&&['home','dashboard','saved','listings','requests'].includes(view))||
+    (!requestsReady&&['home','requests'].includes(view)))){
+    renderLoading();
     return;
   }
   tabs();
@@ -970,7 +975,7 @@ function render(){
 function navigate(){
   const route=location.hash.slice(1);
   const next=route==='explore'?'dashboard':['profile','admin','notifications'].includes(route)||nav.some(n=>n[0]===route)?route:'home';
-  if(next!==view){clearNotificationListeners();stopRegistrationCamera?.();marketMap?.remove();marketMap=null;radius=null;radiusOutline=null;draggingRadius=false;view=next;if(view==='home')homeLayout='swipe'; $('main').replaceChildren();window.scrollTo(0,0);}
+  if(next!==view){clearNotificationListeners();stopRegistrationCamera?.();marketMap?.remove();marketMap=null;radius=null;radiusOutline=null;draggingRadius=false;view=next;$('main').replaceChildren();window.scrollTo(0,0);}
   render();
 }
 let lastSharedHash='';
@@ -985,6 +990,8 @@ function openSharedListing(){
 }
 function go(route){if(location.hash==='#'+route) navigate();else location.hash=route;}
 function modal(title,html){
+  stopPickupScanner?.();
+  stopPickupScanner=null;
   listingCamera?.stop();
   listingCamera=null;
   listingDetailsId=undefined;
@@ -1019,6 +1026,12 @@ function co2Weight(mg) {
   if (mg>0 && mg<1000) return '<0.001 kg CO₂e';
   return impactNumber.format(mg/1000000)+' kg CO₂e';
 }
+function liveImpactCard(){
+  const earned=pickupImpact(listings,requests,user?.uid);
+  return '<button type="button" class="impact-live" data-action="leaderboard">'+icon('leaf')+
+    '<span><strong>Live CO₂e tracker</strong><small>'+earned.pickups+' verified '+(earned.pickups===1?'pickup':'pickups')+' · '+foodWeight(earned.foodGrams)+' rescued</small></span>'+
+    '<strong>'+escape(co2Weight(earned.co2eMg))+'</strong></button>';
+}
 async function leaderboard() {
   if (!user) return;
   const uid=user.uid;
@@ -1035,7 +1048,7 @@ async function leaderboard() {
     '<button type="button" class="secondary impact-back" data-action="profile">Back to profile</button>');
   const result=$('impactResults');
   try {
-    const {own,leaders}=await data.readLeaderboard();
+    const {leaders}=await data.readLeaderboard();
     if (!dialog.open || !result.isConnected || user?.uid!==uid) return;
     let rank=0;
     const rows=leaders.map((entry,index)=>{
@@ -1046,9 +1059,10 @@ async function leaderboard() {
         '<small>'+entry.swaps+(entry.swaps===1?' swap':' swaps')+' · '+foodWeight(entry.foodGrams)+' rescued</small></div>'+
         '<strong>'+escape(co2Weight(entry.co2eMg))+'</strong></li>';
     }).join('');
-    result.innerHTML='<div class="impact-summary"><strong>Your impact</strong>'+
-      '<span>'+escape(co2Weight(own?.co2eMg||0))+'</span><small>'+
-      (own?.swaps||0)+' completed swaps · '+foodWeight(own?.foodGrams||0)+' rescued</small></div>'+
+    const earned=pickupImpact(listings,requests,uid);
+    result.innerHTML='<div class="impact-summary"><strong>Your pickup credit</strong>'+
+      '<span>'+escape(co2Weight(earned.co2eMg))+'</span><small>'+
+      earned.pickups+' verified '+(earned.pickups===1?'pickup':'pickups')+' · '+foodWeight(earned.foodGrams)+' rescued</small></div>'+
       (rows?'<ol class="impact-ranks" aria-label="Leaderboard rankings">'+rows+'</ol>':
         '<p class="muted">The first completed swap with a recorded food weight will appear here.</p>');
   } catch {
@@ -1063,14 +1077,24 @@ function showPickupCode(item){
   form('Get pickup code',
     '<p class="handoff-notice">Only share this code at pickup after inspecting the food. By sharing it, you confirm that you received and accepted the food. You are responsible for deciding whether to accept it and for safe handling and storage after pickup.</p>'+
     '<p class="muted">'+foodRoleNotice+'</p><label class="handoff-check"><input name="ack" type="checkbox" required> I understand and am ready to accept the food.</label>',
-    'Reveal 8-digit code',async({ack})=>{
+    'Reveal code and QR',async({ack})=>{
       if (ack!=='on') throw new Error('Confirm the acknowledgement to reveal the code.');
       const {code,expiresAt}=await data.revealPickupCode(item);
       if (!dialog.open || !$('modal').querySelector('[name="ack"]')) return;
-      modal('Pickup code','<p>Give this code to the provider at handoff.</p>'+
-        '<p class="handoff-code"><code>'+escape(code)+'</code></p>'+
+      modal('Pickup code','<p>Give this four-digit code to the provider, or let them scan the QR at handoff.</p>'+
+        '<p class="handoff-code"><code>'+escape(code.slice(0,4))+'</code></p>'+
+        '<div class="handoff-qr"><canvas id="handoffQR" role="img" aria-label="Pickup verification QR" hidden></canvas>'+
+        '<p id="handoffQRStatus" class="muted" role="status">Loading pickup QR…</p></div>'+
         '<p class="muted">Valid until '+escape(shortTime(new Date(expiresAt).toISOString()))+'. Reveal a new code if it expires.</p>'+
         '<button class="secondary" data-action="close">Done</button>');
+      const canvas=$('handoffQR'),status=$('handoffQRStatus');
+      try{
+        const {drawPickupQR}=await import('./handoff-qr.js?v=pickup-impact-1');
+        if(!canvas.isConnected)return;
+        await drawPickupQR(canvas,item.id,code);
+        canvas.hidden=false;
+        status.textContent='';
+      }catch(error){if(status.isConnected)status.textContent=error.message;}
     });
 }
 
@@ -1078,12 +1102,15 @@ function confirmCollection(item) {
   if (!item || item.owner!==user?.uid) return;
   const listing=find(item.listing);
   const scores=listing?.mode==='Swap' && ['reserved','expired'].includes(listing.status);
-  const ready=scores?listedFoodGrams(listing):null;
+  const ready=listedFoodGrams(listing);
+  let scannedCode;
   form('Confirm collection',
     '<p class="handoff-notice">By confirming the recipient’s code, you confirm that you handed over '+escape(item.title)+
     '. You are responsible for the food you offered, including its safety, storage before handoff, and accurate ingredient and allergen information.</p>'+
     '<p class="muted">'+foodRoleNotice+'</p>'+
-    '<label>Recipient’s pickup code<input name="pickupCode" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off" required></label>'+
+    '<label>Recipient’s four-digit pickup code<input name="pickupCode" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></label>'+
+    '<button type="button" class="secondary" id="scanPickupQR">'+icon('camera')+' Scan pickup QR</button>'+
+    '<video id="pickupScanVideo" class="handoff-qr-video" playsinline muted hidden></video><p id="pickupScanStatus" class="muted" role="status"></p>'+
     '<label class="handoff-check"><input name="ack" type="checkbox" required> I confirm the handoff and understand my responsibilities.</label>'+
     (scores?'<label>Food collected (kg)<input name="foodWeight" type="number" inputmode="decimal" min="0.001" max="10000" step="0.001" required value="'+
       (ready===null?'':ready/1000)+'"></label><p class="muted">Enter the food weight without the packaging. Your swap and its estimated impact will appear with your provider name.</p>'+
@@ -1091,18 +1118,38 @@ function confirmCollection(item) {
     'Mark collected',async values=>{
       const grams=scores?Math.round(Number(values.foodWeight)*1000):null;
       if (values.ack!=='on') throw new Error('Confirm the provider acknowledgement.');
-      try { await data.completePickup(item,values.pickupCode.trim(),grams); }
+      stopPickupScanner?.();
+      try { await data.completePickup(item,scannedCode||values.pickupCode.trim(),grams); }
       catch (error) {
         if (error.code==='permission-denied') throw new Error('Pickup code is incorrect, expired, or already used.');
         throw error;
       }
       collectedListingIds.add(item.listing);
       collectedPickupIds.add(item.id);
-      syncCollectedListings(listings,requests);
+      syncCollectedListings(listings,requests.map(row=>row.id===item.id&&grams!==null?{...row,impactGrams:grams}:row));
       dialog.close();
       render();
-      toast(scores?'Pickup collected. Estimated impact added to the leaderboard.':'Pickup marked as collected.');
+      toast(scores||ready?'Pickup collected. Estimated CO₂e credit added.':'Pickup marked as collected.');
     });
+  const scan=$('scanPickupQR'),video=$('pickupScanVideo'),scanStatus=$('pickupScanStatus');
+  const manual=$('modal').querySelector('[name="pickupCode"]');
+  manual.oninput=()=>{scannedCode=null;manual.required=true;scanStatus.textContent='';};
+  scan.onclick=async()=>{
+    stopPickupScanner?.();
+    scan.disabled=true;
+    scanStatus.textContent='Loading QR scanner…';
+    try{
+      const {scanPickupQR}=await import('./handoff-qr.js?v=pickup-impact-1');
+      if(!scan.isConnected||!dialog.open)return;
+      stopPickupScanner=scanPickupQR(video,scanStatus,item.id,code=>{
+        scannedCode=code;
+        manual.value='';
+        manual.required=false;
+        scanStatus.textContent='QR scanned. Confirm the handoff to finish.';
+      });
+    }catch(error){if(scan.isConnected)scanStatus.textContent=error.message;}
+    finally{scan.disabled=false;}
+  };
   if (scores) {
     const weight=$('modal').querySelector('[name="foodWeight"]');
     const preview=$('collectionImpact');
@@ -1371,10 +1418,15 @@ function post(source=null,operation='new'){
   '<button type="button" data-camera-capture class="primary" hidden>Take photo</button>'+
   '<button type="button" data-camera-stop class="secondary" hidden>Close camera</button>'+
   '<div class="listing-captures"></div><p class="muted" role="status">'+
-    (editing&&source?.photoCount?'Existing photos are kept unless you take new ones.':'Take up to 3 photos.')+'</p></section>'+
+    (editing&&source?.photoCount?'Existing photos are kept unless you take new ones.':'Take up to 3 photos.')+'</p>'+
+  '<button type="button" class="secondary" id="scanMeal">'+icon('camera')+' AI meal scan</button>'+
+  '<p class="muted">The first scan downloads about 250 MB. The photo stays on this device.</p>'+
+  '<p class="muted" id="mealScanStatus" role="status"></p></section>'+
   '<div class="listing-pickup"><strong>Pickup location</strong><p>'+escape(pickupAddress.label)+'</p>'+
   '<small class="muted">From the address you saved during registration.</small></div></div>'+
   '<div class="listing-fields"><label><span class="field-label">'+icon('food')+' Food name</span><input name="title" required maxlength="70" placeholder="e.g. Vegetable biryani" list="foodSuggestions"></label><datalist id="foodSuggestions">'+foodNames.map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
+  '<label>Meal description<textarea name="description" rows="3" maxlength="400" placeholder="Describe the meal for the person picking it up."></textarea><small class="muted">Review any AI draft and add known ingredients or allergens yourself.</small></label>'+
+  '<p id="listingImpactEstimate" class="impact-preview" role="status"></p>'+
   '<div class="pair"><label>Category<select name="category">'+options(categories)+'</select></label><label>Offer<select name="mode"><option value="Share">Free share</option><option value="Swap">Swap</option><option value="Deal">Paid deal</option></select></label></div>'+
   '<label><span class="field-label">'+icon('plate')+' Food type</span><select name="diet" required><option value="">Select Veg or Non-veg</option>'+
     options(diets)+'</select></label>'+
@@ -1405,7 +1457,7 @@ function post(source=null,operation='new'){
     const photos=captured.length?captured:undefined;
     const entry={...listingValues,...(cookedAt===null?{}:{cookedAt}),...(publicPhone?{publicPhone}:{}),mode,
       location:pickupAddress.point,area:pickupAddress.label.slice(0,90),
-      provider:profile.provider,providerName:profile.providerName,title:values.title.trim(),ingredients:source?.ingredients||'',
+      provider:profile.provider,providerName:profile.providerName,title:values.title.trim(),ingredients:source?.ingredients||'',description:values.description.trim(),
       servings:Number(values.servings),price,pickup:pickup.toISOString(),pickupAt:pickup.getTime()};
     if (editing) await data.updateListing(source.id,entry,photos);
     else await data.publish({...entry,photos});
@@ -1415,7 +1467,7 @@ function post(source=null,operation='new'){
   const fields=listingForm.elements;
   fields.cookedAt.addEventListener('focus',()=>{fields.cookedAt.max=localDateTime(Date.now());});
   if (source) {
-    for (const key of ['title','category','mode','diet','servings','unit','price']) {
+    for (const key of ['title','category','mode','diet','servings','unit','price','description']) {
       if (source[key]!=null) fields[key].value=source[key];
     }
     if (editing) fields.pickup.value=localDateTime(Date.parse(source.pickup));
@@ -1430,6 +1482,37 @@ function post(source=null,operation='new'){
   listingForm.elements.mode.addEventListener('change',syncPrice);
   syncPrice();
   listingCamera=bindListingCamera($('listingCamera'));
+  const camera=listingCamera,scan=$('scanMeal'),scanStatus=$('mealScanStatus');
+  scan.onclick=async()=>{
+    scan.disabled=true;
+    const before=fields.description.value;
+    try{
+      const photo=camera.photos().at(-1)||(editing&&source?(await loadListingPhotos(source))[0]:null);
+      if(!photo)throw new Error('Take a meal photo before scanning.');
+      scanStatus.textContent='Loading the on-device model and scanning the photo…';
+      const {describeMeal}=await import('./meal-description.js?v=pickup-impact-1');
+      if(!scan.isConnected||!dialog.open)return;
+      const draft=await describeMeal(photo);
+      if(!scan.isConnected||!dialog.open)return;
+      if(fields.description.value!==before){
+        scanStatus.textContent='Your description changed while scanning. Scan again to replace it.';
+        return;
+      }
+      fields.description.value=draft;
+      scanStatus.textContent='Draft added. Review it before publishing.';
+    }catch(error){
+      if(scan.isConnected)scanStatus.textContent=error.message==='Take a meal photo before scanning.'?error.message:
+        'AI scanning could not finish on this device. You can enter a description.';
+    }finally{scan.disabled=false;}
+  };
+  const estimate=$('listingImpactEstimate');
+  const updateEstimate=()=>{
+    const food={title:fields.title.value,category:fields.category.value,servings:fields.servings.value,unit:fields.unit.value};
+    const grams=listedFoodGrams(food);
+    estimate.textContent=grams?co2Weight(landfillImpactMg(food.category,grams))+' estimated credit after pickup':'';
+  };
+  listingForm.addEventListener('input',updateEstimate);
+  updateEstimate();
   if(!editing)listingCamera.open();
 }
 function details(item){
@@ -1441,6 +1524,9 @@ function details(item){
   modal(item.title,media(item,'modal-photo')+'<div id="listingPhotos" class="photo-gallery"></div><div class="stack"><div class="line">'+icon('pin')+escape(item.area)+' · '+escape(item.providerName||item.provider)+verifiedBadge(item)+(item.providerName?' · '+escape(item.provider):'')+'</div><div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+cookedTime(item)+'</div><div class="line">'+icon('food')+item.servings+' '+escape(item.unit||'servings')+' · '+money(item)+'</div><div class="actions">'+call+mapDirections(item,'secondary')+publicContact(item,'secondary')+shareListingButton(item)+'</div></div>');
   const gallery=$('listingPhotos');
   listingDetailsId=item.id;
+  const cover=gallery.previousElementSibling;
+  if(item.photoCount||item.photos?.length)cover.classList.add('thumbnail-loading');
+  if(item.description)gallery.insertAdjacentHTML('afterend','<p class="meal-description">'+escape(item.description)+'</p>');
   if(item.mode!=='Share'){
     const section=document.createElement('section');
     section.className='listing-reviews';
@@ -1452,8 +1538,9 @@ function details(item){
         '<p><strong>'+review.stars+' / 5</strong>'+(review.feedback?' · '+escape(review.feedback):'')+'</p>').join('');
     }).catch(()=>{});
   }
-  data.getPhotos(item).then(photos=>{
+  loadListingPhotos(item).then(photos=>{
     if(!gallery.isConnected)return;
+    cover.classList.remove('thumbnail-loading');
     for(const [i,src] of photos.entries()){
       if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(src))continue;
       const img=new Image();
@@ -1545,7 +1632,6 @@ document.addEventListener('click',async e=>{
     if(d.action==='veg-only'){dietFilter=dietFilter==='Veg'?'':'Veg';results();}
     if(d.action==='filters'||d.action==='sort-sheet') openFilters(d.action==='sort-sheet');
     if(d.tab){requestTab=d.tab;myRequests();loadMatchedPhones();}
-    if (d.layout && view==='home') {homeLayout=d.layout;results();}
     if(d.ratePickup) ratePickup(requests.find(row=>row.id===d.ratePickup));
     if(d.reviewBusiness) reviewBusiness(d.id,d.reviewBusiness);
     if (d.chat) pickupChat(requests.find(request=>request.id===d.chat));
@@ -1607,6 +1693,8 @@ document.addEventListener('click',async e=>{
 dialog.addEventListener('cancel',()=>{afterSignIn=null;});
 dialog.addEventListener('close',()=>{
   if(dialog.open)return;
+  stopPickupScanner?.();
+  stopPickupScanner=null;
   picker?.remove();
   picker=null;
   listingCamera?.stop();
@@ -1615,10 +1703,27 @@ dialog.addEventListener('close',()=>{
   closeChatSubscription();
   showQueuedMatch();
 });
+const watchImage=image=>{
+  if(!image.matches('img[src]')||image.classList.contains('leaflet-tile'))return;
+  image.classList.toggle('image-loading',!image.complete);
+};
+function watchImages(root){
+  if(root instanceof HTMLImageElement)watchImage(root);
+  else if(root instanceof Element)root.querySelectorAll('img').forEach(watchImage);
+}
+new MutationObserver(records=>{
+  for(const record of records){
+    if(record.type==='attributes')watchImages(record.target);
+    else record.addedNodes.forEach(watchImages);
+  }
+}).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['src']});
+document.addEventListener('load',event=>{if(event.target instanceof HTMLImageElement)event.target.classList.remove('image-loading');},true);
 document.addEventListener('error',e=>{if(e.target instanceof HTMLImageElement)e.target.remove();},true);
 window.addEventListener('hashchange',navigate);
 navigate();
-data.start((l,r)=>{
+data.start((l,r,ready)=>{
+  listingsReady=ready?.listings??true;
+  requestsReady=ready?.requests??true;
   const pending = new Set(requests.filter(request=>request.status==='pending' && request.buyer===user?.uid).map(request=>request.id));
   for (const request of r) {
     if (request.status==='accepted' && pending.has(request.id)) matchQueue.push(request.id);
@@ -1637,6 +1742,7 @@ data.start((l,r)=>{
   stopPrivateUpdates();
   clearNotificationListeners();
   providerReview=null;adminAllowed=false;
+  authReady=true;
   user=who;profile=null;profileLoading=Boolean(who&&!data.isDemo);
   if(!gpsLocation)position=selectedAddress()?.point;
   if(who&&!data.isDemo)stopPrivateUpdates=data.watchProviderAccess(who.uid,value=>{
@@ -1653,6 +1759,10 @@ data.start((l,r)=>{
     if (user?.uid===who.uid) {profileLoading=false;render();}
   });
   render();
-},err=>toast(fail(err)),ids=>{verifiedProviders=ids;render();});
+},err=>{
+  authReady=listingsReady=requestsReady=true;
+  render();
+  toast(fail(err));
+},ids=>{verifiedProviders=ids;render();});
 setInterval(tickExpiryCountdowns,1000);
 setInterval(()=>{data.expireListings(listings);if(!dialog.open)render();},15000);
