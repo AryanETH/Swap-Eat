@@ -21,6 +21,15 @@ const $=(id)=>document.getElementById(id);
 const escape=(value)=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const categories=['Meals','Bakery','Produce'];
 const modes=['Share','Swap','Deal'];
+const dashboardCategories=[
+  ['Meals','Meals','1546833999-b9f581a1996d'],
+  ['Bakery','Bakery','1509440159596-0249088772ff'],
+  ['Produce','Produce','1512621776951-a57141f2eefd'],
+  ['Share','Free food','1571771894821-ce9b6c11b08e'],
+  ['Swap','Swaps','1528735602780-2552fd46c7af'],
+  ['Deal','Deals','1607958996333-41aef7caefaa']
+];
+const gridPresentation=new WeakMap();
 const foodNames='Aloo Paratha,Paneer Paratha,Gobi Paratha,Roti,Chapati,Naan,Kulcha,Puri,Bhatura,Thepla,Dosa,Masala Dosa,Idli,Vada,Uttapam,Upma,Poha,Dhokla,Khandvi,Handvo,Pav Bhaji,Vada Pav,Samosa,Kachori, pakora,Aloo Tikki,Chole Bhature,Chole,Rajma,Dal Tadka,Dal Fry,Dal Makhani,Moong Dal,Masoor Dal,Sambar,Rasam,Kadhi,Palak Paneer,Paneer Butter Masala,Shahi Paneer,Kadai Paneer,Matar Paneer,Paneer Tikka,Malai Kofta,Aloo Gobi,Aloo Matar,Bhindi Masala,Baingan Bharta,Dum Aloo,Jeera Aloo,Mixed Vegetable,Vegetable Korma,Chana Masala,Chana Dal,Khichdi,Vegetable Pulao,Jeera Rice,Lemon Rice,Curd Rice,Tamarind Rice,Vegetable Biryani,Chicken Biryani,Egg Biryani,Chicken Curry,Butter Chicken,Tandoori Chicken,Egg Curry,Fish Curry,Mutton Curry,Momos,Noodles,Fried Rice,Manchurian,Spring Roll,Sandwich,Burger,Pizza,Salad,Curd,Raita,Chutney,Achar,Gulab Jamun,Jalebi,Rasgulla,Rasmalai,Kheer,Halwa,Gajar Halwa,Besan Ladoo,Motichoor Ladoo,Barfi,Peda,Milk,Tea,Coffee,Lassi,Buttermilk,Fresh Fruit,Banana,Apple'.split(',').map(x=>x.trim());
 const nav=[['home','Home','food'],['dashboard','Discover','explore'],['saved','Saved','bag'],['requests','Requests','inbox'],['listings','My listings','bag']];
 const modeText={Share:'Free',Swap:'Swap',Deal:'Deal'};
@@ -217,13 +226,22 @@ function tabs(){
   updateLocationHeader();
   $('account').innerHTML=icon('user')+' '+(data.isDemo?'Demo':user?'Account':'Sign in');
 }
+function dashboardCategoryPicker(){
+  return '<section class="dashboard-categories" aria-labelledby="category-heading"><div class="dashboard-section-head">'+
+    '<h2 id="category-heading">Explore by category</h2><button class="chip" data-filter="All" aria-pressed="true">All food</button></div>'+
+    '<div class="dashboard-category-row">'+dashboardCategories.map(([key,label,photo])=>
+      '<button class="dashboard-category" data-filter="'+key+'" aria-pressed="false"><span class="category-art">'+
+      icon('food')+'<img src="https://images.unsplash.com/photo-'+photo+'?auto=format&amp;fit=crop&amp;w=256&amp;q=80" alt="" loading="lazy"></span>'+
+      '<span>'+label+'</span></button>').join('')+'</div></section>';
+}
 function dashboard(){
-  $('main').innerHTML='<section id="market"><div class="section-head"><h1>'+(view==='home'?'Food near you':'Explore nearby food')+'</h1><span id="count" class="count"></span>'+(data.isDemo?'<button class="chip demo" data-action="demo">Demo mode</button>':'')+'</div>'+
+  const explore=view==='dashboard';
+  $('main').innerHTML='<section id="market"'+(explore?' class="discover-market"':'')+'><div class="section-head"><h1>'+(view==='home'?'Food near you':'Explore nearby food')+'</h1><span id="count" class="count"></span>'+(data.isDemo?'<button class="chip demo" data-action="demo">Demo mode</button>':'')+'</div>'+
   '<div class="filters"><label class="search">'+icon('search')+'<input type="search" id="search" aria-label="Search listings" placeholder="Search food or area"></label><select id="sort" aria-label="Sort listings"><option value="new">Newest</option><option value="soon">Pickup soon</option><option value="near">Nearest</option><option value="price">Lowest price</option></select></div>'+
   '<div class="market-controls actions"><div class="market-switch" aria-label="Browse layout"><button data-layout="swipe">Swipe</button><button data-layout="grid">Grid</button></div>'+
   '<div class="market-setting"><label>Deal budget <select id="budget"><option value="">Any price</option><option value="50">Under ₹50</option><option value="100">Under ₹100</option><option value="200">Under ₹200</option></select></label>'+
   ((window.SpeechRecognition || window.webkitSpeechRecognition)?'<button type="button" class="chip" data-action="voice" aria-pressed="false">Voice search</button>':'')+'</div></div>'+
-  '<div class="chips"><button class="chip" data-action="choose-location" id="marketLocation"></button><button class="chip" data-action="map" id="mapToggle"></button></div><div id="liveMap" class="map" aria-label="Live food pickup map"></div><div class="chips" id="chips"></div><div id="results"></div></section>';
+  '<div class="chips"><button class="chip" data-action="choose-location" id="marketLocation"></button><button class="chip" data-action="map" id="mapToggle"></button></div><div id="liveMap" class="map" aria-label="Live food pickup map"></div>'+(explore?dashboardCategoryPicker():'<div class="chips" id="chips"></div>')+'<div id="results"></div></section>';
   $('search').value=search;
   $('search').oninput=e=>{search=e.target.value;results();};
   $('sort').value=sort;
@@ -247,13 +265,20 @@ function results(){
   $('mapToggle').setAttribute('aria-pressed',String(showMap));
   $('marketLocation').textContent=position?'Within 3 km · '+locationLabel():'Set pickup search location';
   if(showMap && position && window.L) renderMap(items,mapEl);
-  $('chips').innerHTML=['All',...categories,...modes].map(x=>'<button class="chip" data-filter="'+x+'" aria-pressed="'+(category===x)+'">'+x+'</button>').join('');
+  const chips=$('chips');
+  if (chips && !chips.children.length) {
+    chips.innerHTML=['All',...categories,...modes].map(x=>'<button class="chip" data-filter="'+x+'">'+x+'</button>').join('');
+  }
+  $('market').querySelectorAll('[data-filter]').forEach(button=>{
+    button.setAttribute('aria-pressed',String(button.dataset.filter===category));
+  });
   $('count').textContent=items.length+' '+(items.length===1?'listing':'listings');
   document.querySelectorAll('[data-layout]').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.layout === browseLayout));
   });
   const output = $('results');
   if (!position) {
+    gridPresentation.delete(output);
     output.classList.remove('swipe-results');
     output.onclick=null;
     output.innerHTML='<div class="swipe-empty"><h2>Find food within 3 km</h2><p role="status">'+
@@ -263,6 +288,7 @@ function results(){
     return;
   }
   if (browseLayout === 'swipe') {
+    gridPresentation.delete(output);
     if (!output.classList.contains('swipe-results')) output.replaceChildren();
     output.classList.add('swipe-results');
     discovery.deck(output, items, user, requests, item => position && item.location
@@ -270,12 +296,62 @@ function results(){
     return;
   }
   output.classList.remove('swipe-results');
-  output.onclick = null;
-  $('results').innerHTML=items.length?'<div class="grid">'+items.map(item=>
-    '<article class="card"><button class="card-open" data-item="'+escape(item.id)+'">'+media(item)+'<div class="card-body"><h3>'+escape(item.title)+'</h3><span class="line">'+icon('pin')+escape(item.area)+' · '+escape(item.providerName||item.provider)+(position&&item.location?' · '+distance(position,item.location).toFixed(1)+' km':'')+'</span><div class="card-bottom"><span class="line">'+icon('time')+shortTime(item.pickup)+'</span><span class="price">'+(item.status==='reserved'?'Already requested':money(item))+'</span></div></div></button></article>'
-  ).join('')+'</div>':'<div class="empty">No available food matches your filters.</div>';
-  const cards=$('results').querySelectorAll('.card .media');
-  items.forEach((item,index)=>{
+  output.onclick=null;
+  renderPickupGrid(output,items);
+}
+function pickupCard(item,explore) {
+  const km=distance(position,item.location).toFixed(1)+' km';
+  if (!explore) {
+    return '<article class="card"><button class="card-open" data-item="'+escape(item.id)+'">'+media(item)+
+      '<div class="card-body"><h3>'+escape(item.title)+'</h3><span class="line">'+icon('pin')+
+      escape(item.area)+' · '+escape(item.providerName||item.provider)+' · '+km+'</span><div class="card-bottom">'+
+      '<span class="line">'+icon('time')+shortTime(item.pickup)+'</span><span class="price">'+
+      (item.status==='reserved'?'Already requested':money(item))+'</span></div></div></button></article>';
+  }
+  const status=item.status==='reserved'?'Already requested':money(item);
+  return '<article class="card dashboard-card"><button class="card-open" data-item="'+escape(item.id)+'">'+media(item)+
+    '<span class="card-body"><strong class="dashboard-card-title">'+escape(item.title)+'</strong>'+
+    '<span class="dashboard-card-place"><span>'+escape(item.providerName||item.provider)+' · '+escape(item.area)+'</span><strong>'+km+'</strong></span>'+
+    '<span class="dashboard-card-meta"><span>'+icon('time')+escape(shortTime(item.pickup))+'</span><strong class="pickup-offer">'+escape(status)+'</strong></span>'+
+    '</span></button></article>';
+}
+function renderPickupGrid(output,items){
+  const explore=view==='dashboard';
+  const signature=JSON.stringify([explore,items.map(item=>[item.id,item.title,item.area,item.provider,item.providerName,item.photo,item.photoCount,item.status,item.mode,item.price,item.pickup,distance(position,item.location).toFixed(1)])]);
+  if (gridPresentation.get(output)===signature) return;
+  gridPresentation.set(output,signature);
+  const previousRail=$('pickupRail')?.scrollLeft||0;
+  const focus=document.activeElement?.closest('button');
+  const focusedListing=output.contains(focus)?focus?.dataset.item:null;
+  const ready=items.filter(available);
+  const featured=explore && ready.length>=3
+    ? ready.sort((a,b)=>Date.parse(a.pickup)-Date.parse(b.pickup)).slice(0,6) : [];
+  const card=(item)=>pickupCard(item,explore);
+  output.innerHTML=(featured.length?'<section class="dashboard-featured" aria-labelledby="pickup-soon-heading">'+
+    '<div class="dashboard-section-head"><h2 id="pickup-soon-heading">Pickup soon</h2><div class="dashboard-arrows">'+
+    '<button class="chip" data-rail-step="-1" aria-label="Previous pickup listings" aria-controls="pickupRail">←</button>'+
+    '<button class="chip" data-rail-step="1" aria-label="Next pickup listings" aria-controls="pickupRail">→</button></div></div>'+
+    '<div id="pickupRail" class="dashboard-rail" tabindex="0" aria-label="Pickup soon listings">'+featured.map(card).join('')+'</div></section>':'')+
+    (items.length?(explore?'<div class="dashboard-section-head dashboard-results-heading"><h2>All nearby pickups</h2></div>':'')+
+    '<div class="grid">'+items.map(card).join('')+'</div>':'<div class="empty">No nearby food matches your filters.</div>');
+  const rail=$('pickupRail');
+  if (rail) {
+    rail.scrollLeft=previousRail;
+    const previous=output.querySelector('[data-rail-step="-1"]');
+    const next=output.querySelector('[data-rail-step="1"]');
+    const updateArrows=()=>{
+      previous.disabled=rail.scrollLeft<=1;
+      next.disabled=rail.scrollLeft+rail.clientWidth>=rail.scrollWidth-1;
+    };
+    rail.addEventListener('scroll',updateArrows,{passive:true});
+    const scroll=(direction)=>rail.scrollBy({left:direction*rail.clientWidth*.85,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+    previous.onclick=()=>scroll(-1);
+    next.onclick=()=>scroll(1);
+    requestAnimationFrame(updateArrows);
+  }
+  if (focusedListing) Array.from(output.querySelectorAll('[data-item]')).find(button=>button.dataset.item===focusedListing)?.focus({preventScroll:true});
+  const cards=output.querySelectorAll('.card .media');
+  [...featured,...items].forEach((item,index)=>{
     const target=cards[index];
     if(!target?.classList.contains('thumbnail-loading'))return;
     const stop=()=>target.classList.remove('thumbnail-loading');
@@ -462,7 +538,7 @@ function render(){
 function navigate(){
   const route=location.hash.slice(1);
   const next=route==='explore'?'dashboard':nav.some(n=>n[0]===route)?route:'home';
-  if(next!==view){marketMap?.remove();marketMap=null;radius=null;view=next;if(view==='home')browseLayout='swipe'; $('main').replaceChildren();window.scrollTo(0,0);}
+  if(next!==view){marketMap?.remove();marketMap=null;radius=null;view=next;if(browseView())browseLayout=view==='home'?'swipe':'grid'; $('main').replaceChildren();window.scrollTo(0,0);}
   render();
   if (browseView() && !position && !askedForLocation) {
     askedForLocation=true;
@@ -663,7 +739,7 @@ document.addEventListener('click',async e=>{
     if(d.action==='address-location') useDevicePin('addressStatus',setAddressPin);
     if(d.action==='detect-location'){if(dialog.open)dialog.close();locate();}
     if(d.route){if(d.route==='requests' && requests.some(r=>r.owner===user?.uid && r.status==='pending'))requestTab='received';go(d.route);}
-    if(d.filter){category=d.filter;results();$('chips').querySelector('[aria-pressed=true]')?.focus();}
+    if(d.filter){category=d.filter;results();}
     if(d.tab){requestTab=d.tab;myRequests();loadMatchedPhones();}
     if (d.layout) {browseLayout=d.layout;results();}
     if (d.chat) pickupChat(requests.find(request=>request.id===d.chat));
