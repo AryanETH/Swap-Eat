@@ -88,29 +88,23 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
     });
   }
 
-  function deck(root, items, user, requests, distanceLabel, allListings, media) {
+  function deck(root, items, user, requests, distanceLabel) {
     const candidates = items.filter(item => available(item) && item.owner !== user?.uid &&
       !requests.some(request => request.listing === item.id && request.buyer === user?.uid));
     const pending = candidates.filter(item => !passed.has(item.id));
     const item = pending[0];
-    const savedItems=item?[]:allListings.filter(food=>saved.has(food.id)&&food.status!=='collected'&&food.status!=='removed');
-    const signature = JSON.stringify([pending.length, candidates.length, history.length, item, item && distanceLabel(item), item && verifiedBadge(item),savedItems]);
+    const signature = JSON.stringify([pending.length, candidates.length, history.length, item, item && distanceLabel(item), item && verifiedBadge(item)]);
     if (activeCard === root && signature === presentation && root.querySelector('.swipe-shell, .swipe-empty')) return;
     if (activeCard !== root || root.dataset.listing !== item?.id) photoIndex = 0;
     activeCard = root;
     presentation = signature;
     root.dataset.listing = item?.id || '';
     if (!item) {
-      root.innerHTML = `<div class="swipe-empty"><h2>${candidates.length ? 'You’re caught up' : 'No food matches these filters'}</h2>
-        ${candidates.length ? '<button class="secondary" data-swipe="restart">Review again</button>' : ''}</div>
-        ${swipeActions(false)}
-        <section class="swipe-saved" aria-labelledby="swipe-saved-title"><div class="section-head"><h2 id="swipe-saved-title">Saved food</h2>
-        <button class="secondary" data-route="saved">View all</button></div>${savedItems.length?savedItems.map(food=>
-          '<article class="saved-row" data-saved-photo="'+escape(food.id)+'">'+media(food,'saved-image')+
-          '<div class="saved-copy"><h3>'+escape(food.title)+'</h3><p>'+escape(food.area+' · '+price(food))+'</p>'+
-          '<button class="secondary" data-item="'+escape(food.id)+'">Details</button></div></article>').join(''):
-          '<div class="empty">Food you save will appear here.</div>'}</section>`;
-      savedPhotos(root,savedItems);
+      root.innerHTML = `<section class="swipe-empty swipe-finished">
+        <div class="empty-deck-art" aria-hidden="true"><span></span><span></span><span></span></div>
+        <h2>You’ve seen every dish on<br> the menu!</h2>
+        ${candidates.length ? '<button class="secondary" data-swipe="restart">Review again</button>' : ''}
+      </section>`;
       root.onclick = event => {
         const action = event.target.closest('[data-swipe]')?.dataset.swipe;
         if (action === 'restart') {
