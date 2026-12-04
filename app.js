@@ -1,6 +1,6 @@
 import * as data from './data.js?v=map-contact-1';
 import {createMap,distance,encodePhotos,inPickupRange,validPoint,pickupRadiusKm,defaultPickupDeadline,directionsUrl,lookupDeviceAddress} from './nearby.js?v=map-contact-1';
-import {createDiscovery} from './discovery.js?v=map-contact-1';
+import {createDiscovery} from './discovery.js?v=photo-deck-1';
 
 const paths={
   swap:'M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4',
@@ -20,6 +20,9 @@ const paths={
   plate:'M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm3 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   store:'M3 9l2-5h14l2 5v3H3V9Zm2 3v8h14v-8M9 20v-5h6v5',
   filter:'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-5 2v4',
+  rewind:'M8 6 4 10l4 4M4 10h10a5 5 0 0 1 0 10h-3',
+  pass:'m6 6 12 12M18 6 6 18',
+  save:'M12 20 4 12a4.8 4.8 0 0 1 7-6l1 1 1-1a4.8 4.8 0 0 1 7 6Z',
   sort:'M8 4v16m-3-3 3 3 3-3m4-13h5m-5 5h4m-4 5h2',
   mic:'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM6 11v1a6 6 0 0 0 12 0v-1m-6 7v3m-3 0h6',
   phone:'M6 3h4l2 5-3 2c1 2 3 4 5 5l2-3 5 2v4c0 2-2 3-4 3C9 20 4 15 3 7c0-2 1-4 3-4Z',
@@ -318,6 +321,7 @@ function dashboardCategoryPicker(){
 function dashboard(){
   const explore=view==='dashboard';
   $('main').innerHTML='<section id="market"'+(explore?' class="discover-market"':'')+'><div class="section-head"><h1>'+(view==='home'?'Food near you':'Explore nearby food')+'</h1><span id="count" class="count"></span>'+(data.isDemo?'<button class="chip demo" data-action="demo">Demo mode</button>':'')+'</div>'+
+  (explore?'':'<details class="home-browse-tools"><summary>'+icon('filter')+' Search and filters</summary><div class="home-browse-body">')+
   '<div class="browse-search"><label class="search">'+icon('search')+'<input type="search" id="search" aria-label="Search listings" placeholder="Search food or area"></label>'+
   ((window.SpeechRecognition||window.webkitSpeechRecognition)?'<button class="chip voice-button" data-action="voice" aria-label="Voice search" aria-pressed="false">'+icon('mic')+'</button>':'')+
   '<button class="veg-switch" type="button" data-action="veg-only" role="switch" aria-checked="false" aria-label="Veg only">'+
@@ -327,6 +331,7 @@ function dashboard(){
   '<button class="chip" data-action="sort-sheet" id="quickSort" aria-haspopup="dialog">'+icon('sort')+' Sort by</button></div>'+
   '<div class="chips browse-location"><button class="chip" data-action="choose-location" id="marketLocation"></button>'+
   '<button class="chip" data-action="map" id="mapToggle"></button></div>'+
+  (explore?'':'</div></details>')+
   '<div id="liveMap" class="map" aria-label="Live food pickup map"></div>'+(explore?dashboardCategoryPicker():'')+'<div id="results"></div></section>';
   $('search').value=search;
   $('search').oninput=e=>{search=e.target.value;results();};
