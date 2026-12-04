@@ -1,7 +1,7 @@
 import * as data from './data.js?v=welcome-1';
 import {bindAddressSuggestions,lookupPlaceName} from './address-search.js?v=welcome-1';
-import {mountWelcome} from './welcome.js?v=welcome-1';
-import {bindListingCamera} from './listing-camera.js?v=welcome-1';
+import {mountWelcome} from './welcome.js?v=food-handoff-1';
+import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
 import {impactSource,landfillImpactMg,listedFoodGrams} from './impact.js?v=impact-1';
 import {createMap,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=provider-1';
 import {createDiscovery} from './discovery.js?v=welcome-1';
@@ -64,6 +64,9 @@ const locationKey = 'swap-eat-saved-locations-v1';
 let profile=null,profileLoading=false,profileResume=null,stopRegistrationCamera=null;
 let marketMap, mapPins, radius, radiusOutline, userMarker, showMap=true, picker;
 let listingCamera=null,welcomeCleanup=null,welcomeKind=null,placeLookupKey='',displayPlace='';
+let listingDetailsId;
+const collectedListingIds=new Set();
+const collectedPickupIds=new Set();
 let radiusMeters=3000, draggingRadius=false, fitRadius=true;
 let providerReview=null, verifiedProviders=new Set(), adminAllowed=false, stopPrivateUpdates=()=>{};
 let position, selectedAddressId=null, gpsLocation=false, gpsAttempt=0;
@@ -92,19 +95,21 @@ position=selectedAddress()?.point;
 function locationLabel(){
   const selected=selectedAddress();
   if(selected&&!unnamedLocation(selected.label))return selected.label;
-  if(!selected&&!gpsLocation&&profile?.address?.label)return profile.address.label;
-  return displayPlace || (gpsLocation?'Current location':selected?'Saved location':'Choose location');
+  const registeredAddress=!selected&&!gpsLocation&&profile?.address;
+  if(registeredAddress?.label&&!unnamedLocation(registeredAddress.label))return registeredAddress.label;
+  return displayPlace || (gpsLocation?'Current location':selected||registeredAddress?'Saved location':'Choose location');
 }
 function unnamedLocation(label){
   return label==='Pinned location'||/^[-+]?\d+(?:\.\d+)?\s*,\s*[-+]?\d+(?:\.\d+)?$/.test(label);
 }
 function resolveHeaderPlace(){
   const selected=selectedAddress();
-  const point=gpsLocation?position:selected&&unnamedLocation(selected.label)?selected.point:null;
+  const address=selected||profile?.address;
+  const point=gpsLocation?position:address&&unnamedLocation(address.label)?address.point:null;
   const key=point?point.lat+','+point.lng:'';
   if(key===placeLookupKey)return;
   placeLookupKey=key;displayPlace='';
-  if(!point)return;
+  if(!validPoint(point))return;
   lookupPlaceName(point).then(place=>{
     if(key!==placeLookupKey||!place)return;
     displayPlace=place;
@@ -121,8 +126,10 @@ const nearbyListing=item=>inPickupRange(position,item?.location,radiusMeters/100
 function updateLocationHeader(){
   const button=$('location');
   resolveHeaderPlace();
-  button.innerHTML=icon('pin')+escape(locationLabel().split(',').slice(0,2).join(','))+icon('chevron');
-  button.title=locationLabel();
+  const place=locationLabel();
+  button.innerHTML=icon('pin')+'<span class="location-name">'+escape(place.split(',').slice(0,2).join(','))+'</span>'+icon('chevron');
+  button.title=place;
+  button.setAttribute('aria-label','Change search location: '+place);
 }
 
 function changeLocation(point){
@@ -335,6 +342,23 @@ const discovery = createDiscovery({
     if (message) toast(message);
   }
 });
+function syncCollectedListings(items,pickups){
+  for(const item of items){
+    if(item.status==='collected')collectedListingIds.add(item.id);
+  }
+  for(const pickup of pickups){
+    if(pickup.status==='collected'){
+      collectedListingIds.add(pickup.listing);
+      collectedPickupIds.add(pickup.id);
+    }
+  }
+  listings=items.map(item=>collectedListingIds.has(item.id)&&item.status!=='collected'
+    ? {...item,status:'collected'} : item);
+  requests=pickups.map(pickup=>collectedPickupIds.has(pickup.id)&&pickup.status!=='collected'
+    ? {...pickup,status:'collected'} : pickup);
+  discovery.clearCollected(listings);
+  if(dialog.open&&collectedListingIds.has(listingDetailsId))dialog.close();
+}
 const options=(items,val='')=>items.map(x=>'<option'+(x===val?' selected':'')+'>'+escape(x)+'</option>').join('');
 function toast(message){clearTimeout(toastTimer);$('toast').textContent=message;toastTimer=setTimeout(()=>$('toast').textContent='',4200);}
 function fail(e){
@@ -658,7 +682,7 @@ function expiredListing(item) {
   return item?.status==='expired'||(['available','reserved'].includes(item?.status)&&Date.parse(item.pickup)<=Date.now());
 }
 function myListings(){
-  const own=user?listings.filter(l=>l.owner===user.uid && l.status!=='removed').sort((a,b)=>b.createdAt-a.createdAt):[];
+  const own=user?listings.filter(l=>l.owner===user.uid && !['removed','collected'].includes(l.status)).sort((a,b)=>b.createdAt-a.createdAt):[];
   const rows=own.map(item=>{
     const id=escape(item.id);
     const actions=expiredListing(item)?'<button class="primary" data-repost="'+id+'">Repost</button>':
@@ -915,6 +939,7 @@ function go(route){if(location.hash==='#'+route) navigate();else location.hash=r
 function modal(title,html){
   listingCamera?.stop();
   listingCamera=null;
+  listingDetailsId=undefined;
   closeChatSubscription();
   dialog.classList.toggle('listing-dialog',['List food','Edit listing','Repost listing'].includes(title));
   dialog.classList.toggle('filter-dialog',title==='Filters and sorting');
@@ -1023,7 +1048,11 @@ function confirmCollection(item) {
         if (error.code==='permission-denied') throw new Error('Pickup code is incorrect, expired, or already used.');
         throw error;
       }
+      collectedListingIds.add(item.listing);
+      collectedPickupIds.add(item.id);
+      syncCollectedListings(listings,requests);
       dialog.close();
+      render();
       toast(scores?'Pickup collected. Estimated impact added to the leaderboard.':'Pickup marked as collected.');
     });
   if (scores) {
@@ -1286,7 +1315,15 @@ function post(source=null,operation='new'){
   const pickupAddress=profile.address;
   const editing=operation==='edit';
   const title=editing?'Edit listing':source?'Repost listing':'List food';
-  form(title,'<div class="listing-fields"><label><span class="field-label">'+icon('food')+' Food name</span><input name="title" required maxlength="70" placeholder="e.g. Vegetable biryani" list="foodSuggestions"></label><datalist id="foodSuggestions">'+foodNames.map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
+  form(title,'<div class="listing-media"><section id="listingCamera" class="listing-camera"><h3>Food photos</h3>'+
+  '<video playsinline muted hidden></video><button type="button" data-camera-open class="secondary">'+icon('camera')+' Open camera</button>'+
+  '<button type="button" data-camera-capture class="primary" hidden>Take photo</button>'+
+  '<button type="button" data-camera-stop class="secondary" hidden>Close camera</button>'+
+  '<div class="listing-captures"></div><p class="muted" role="status">'+
+    (editing&&source?.photoCount?'Existing photos are kept unless you take new ones.':'Take up to 3 photos.')+'</p></section>'+
+  '<div class="listing-pickup"><strong>Pickup location</strong><p>'+escape(pickupAddress.label)+'</p>'+
+  '<small class="muted">From the address you saved during registration.</small></div></div>'+
+  '<div class="listing-fields"><label><span class="field-label">'+icon('food')+' Food name</span><input name="title" required maxlength="70" placeholder="e.g. Vegetable biryani" list="foodSuggestions"></label><datalist id="foodSuggestions">'+foodNames.map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
   '<div class="pair"><label>Category<select name="category">'+options(categories)+'</select></label><label>Offer<select name="mode"><option value="Share">Free share</option><option value="Swap">Swap</option><option value="Deal">Paid deal</option></select></label></div>'+
   '<label><span class="field-label">'+icon('plate')+' Food type</span><select name="diet" required><option value="">Select Veg or Non-veg</option>'+
     options(diets)+'</select></label>'+
@@ -1295,15 +1332,7 @@ function post(source=null,operation='new'){
     localDateTime(Date.now())+'" '+(!editing||source?.cookedAt?'required':'')+'>'+
     '<small class="muted">Enter the actual date and time the food was cooked or prepared.</small></label>'+
   '<label><span class="field-label">'+icon('time')+' Listing expiry</span><input type="datetime-local" name="pickup" required value="'+defaultPickupDeadline()+'">'+
-    '<small class="muted">Defaults to two hours from now. You can change the pickup deadline.</small></label>'+
-  '<section id="listingCamera" class="listing-camera"><h3>Food photos</h3>'+
-  '<video playsinline muted hidden></video><button type="button" data-camera-open class="secondary">'+icon('camera')+' Open camera</button>'+
-  '<button type="button" data-camera-capture class="primary" hidden>Take photo</button>'+
-  '<button type="button" data-camera-stop class="secondary" hidden>Close camera</button>'+
-  '<div class="listing-captures"></div><p class="muted" role="status">'+
-    (editing&&source?.photoCount?'Existing photos are kept unless you take new ones.':'Take up to 3 photos.')+'</p></section>'+
-  '<div class="listing-pickup"><strong>Pickup location</strong><p>'+escape(pickupAddress.label)+'</p>'+
-  '<small class="muted">This profile location will be visible on your listing.</small></div></div>',
+    '<small class="muted">Defaults to two hours from now. You can change the pickup deadline.</small></label></div>',
   editing?'Save changes':source?'Publish new listing':'Publish listing',async values=>{
     const pickup=new Date(values.pickup);
     if(!values.title.trim()) throw new Error('Enter a food name.');
@@ -1350,15 +1379,17 @@ function post(source=null,operation='new'){
   listingForm.elements.mode.addEventListener('change',syncPrice);
   syncPrice();
   listingCamera=bindListingCamera($('listingCamera'));
+  if(!editing)listingCamera.open();
 }
 function details(item){
-  if(!item)return;
+  if(!item||item.status==='collected')return;
   const requested=requests.some(r=>r.listing===item.id && r.buyer===user?.uid);
   const call=available(item)&&nearbyListing(item)&&item.owner!==user?.uid
     ? requested?'<span class="badge">Request sent</span>':'<button class="primary" data-request="'+escape(item.id)+'">'+(item.mode==='Swap'?'Offer a swap':'Request food')+'</button>'
     : '<span class="badge">'+(available(item)&&item.owner===user?.uid?'Your listing':available(item)?'Outside your search radius':'Unavailable')+'</span>';
   modal(item.title,media(item,'modal-photo')+'<div id="listingPhotos" class="photo-gallery"></div><div class="stack"><div class="line">'+icon('pin')+escape(item.area)+' · '+escape(item.providerName||item.provider)+verifiedBadge(item)+(item.providerName?' · '+escape(item.provider):'')+'</div><div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+cookedTime(item)+'</div><div class="line">'+icon('food')+item.servings+' '+escape(item.unit||'servings')+' · '+money(item)+'</div><div class="actions">'+call+mapDirections(item,'secondary')+publicContact(item,'secondary')+shareListingButton(item)+'</div></div>');
   const gallery=$('listingPhotos');
+  listingDetailsId=item.id;
   if(item.mode!=='Share'){
     const section=document.createElement('section');
     section.className='listing-reviews';
@@ -1512,10 +1543,25 @@ document.addEventListener('click',async e=>{
     }
     if(d.action==='close'){afterSignIn=null;dialog.close();}
     if(d.action==='logout'){profileResume=null;stopRegistrationCamera?.();await data.logout();dialog.close();toast('Signed out');}
+    if(d.action==='switch-login'){
+      profileResume=null;
+      stopRegistrationCamera?.();
+      await data.logout();
+      user=null;
+      go('home');
+      account('signin');
+    }
   }catch(err){toast(fail(err));}
 });
 dialog.addEventListener('cancel',()=>{afterSignIn=null;});
-dialog.addEventListener('close',()=>{if(!dialog.open){listingCamera?.stop();listingCamera=null;}closeChatSubscription();showQueuedMatch();});
+dialog.addEventListener('close',()=>{
+  if(dialog.open)return;
+  listingCamera?.stop();
+  listingCamera=null;
+  listingDetailsId=undefined;
+  closeChatSubscription();
+  showQueuedMatch();
+});
 document.addEventListener('error',e=>{if(e.target instanceof HTMLImageElement)e.target.remove();},true);
 window.addEventListener('hashchange',navigate);
 navigate();
@@ -1524,15 +1570,13 @@ data.start((l,r)=>{
   for (const request of r) {
     if (request.status==='accepted' && pending.has(request.id)) matchQueue.push(request.id);
   }
-  listings=l;
-  discovery.clearCollected(l);
-  requests=r;
+  syncCollectedListings(l,r);
   if (chatRequestId) {
-    const updated = r.find(request => request.id === chatRequestId);
+    const updated = requests.find(request => request.id === chatRequestId);
     if (!updated || !['accepted','collected'].includes(updated.status)) dialog.close();
     else if (updated.status === 'collected' && $('modal').querySelector('.pickup-chat form')) pickupChat(updated);
   }
-  data.expireListings(l);
+  data.expireListings(listings);
   render();
   showQueuedMatch();
 },who=>{

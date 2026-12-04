@@ -17,7 +17,8 @@ export function bindListingCamera(root) {
     video.hidden=capture.hidden=stopButton.hidden=true;
     open.hidden=photos.length>=3;
   }
-  open.onclick=async()=>{
+  async function openCamera(){
+    if(open.disabled||stream||photos.length>=3)return;
     if(!navigator.mediaDevices?.getUserMedia){status.textContent='A camera is required to take a listing photo.';return;}
     const token=++attempt;
     open.disabled=true;
@@ -41,7 +42,8 @@ export function bindListingCamera(root) {
         status.textContent=error.name==='NotAllowedError'?'Allow camera access to take a food photo.':'The camera could not start.';
       }
     }finally{open.disabled=false;}
-  };
+  }
+  open.onclick=openCamera;
   capture.onclick=async()=>{
     if(!video.videoWidth||!video.videoHeight||photos.length===3)return;
     const token=attempt;
@@ -74,5 +76,5 @@ export function bindListingCamera(root) {
     finally{capture.disabled=false;}
   };
   stopButton.onclick=()=>{stop();status.textContent=photos.length+' of 3 photos captured.';};
-  return {photos:()=>photos.slice(),stop};
+  return {open:openCamera,photos:()=>photos.slice(),stop};
 }
