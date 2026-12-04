@@ -5,8 +5,8 @@ export function validPoint(point) {
     Number.isFinite(point.lng) && Math.abs(point.lng)<=180;
 }
 
-export function inPickupRange(origin, pickup) {
-  return validPoint(origin) && validPoint(pickup) && distance(origin,pickup)<=pickupRadiusKm;
+export function inPickupRange(origin, pickup, radiusKm=pickupRadiusKm) {
+  return validPoint(origin) && validPoint(pickup) && distance(origin,pickup)<=radiusKm;
 }
 
 const radians = degrees => degrees * Math.PI / 180;
@@ -18,9 +18,9 @@ export function distance(a,b){
 
 export function createMap(element, center, zoom){
   if(!window.L) throw new Error('Map is unavailable. Try reloading.');
-  const map=L.map(element,{touchZoom:true,scrollWheelZoom:true,zoomControl:true}).setView([center.lat,center.lng],zoom);
+  const map=L.map(element,{touchZoom:true,scrollWheelZoom:true,zoomControl:true,maxZoom:22}).setView([center.lat,center.lng],zoom);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
-    maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    maxZoom:22, maxNativeZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(map);
   return map;
 }

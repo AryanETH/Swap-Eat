@@ -254,3 +254,27 @@
 .listing-cooked svg{width:14px;height:14px;flex:none}
 .expiry-countdown{font-variant-numeric:tabular-nums;white-space:nowrap}
 .swipe-pickup-meta{flex-wrap:wrap}
+
+.mode-bar{display:flex;justify-content:center;gap:8px;padding:4px 12px 8px}
+.mode-bar button{border:1px solid #d5e5da;padding:7px 12px;border-radius:24px;background:#fff;color:#17402a}
+.mode-bar button[aria-pressed=true]{background:#235738;color:#fff;border-color:#235738}
+.mode-bar i{color:#235738}
+.desktop-post[hidden],.radius-tools[hidden],.face-guide[hidden],.face-preview[hidden],.registration-form [hidden]{display:none!important}
+.radius-tools{display:grid;grid-template-columns:auto minmax(100px,1fr) 3.7rem;align-items:center;gap:10px;padding:8px 12px;background:#eef6f0;border-radius:12px;margin:8px 0}
+.radius-tools input{width:100%;accent-color:#235738}
+.radius-tools output{text-align:right;font-variant-numeric:tabular-nums}
+.profile-pin-map{min-height:240px}
+.face-guide{position:relative;width:min(100%,400px);aspect-ratio:4/3;background:#1c2923;border-radius:14px;overflow:hidden}
+.face-guide video{display:block;width:100%;height:100%;object-fit:fill}
+.face-guide video.mirrored{transform:scaleX(-1)}
+.face-oval{position:absolute;inset:8% 19%;border:4px solid #fff;border-radius:50%;pointer-events:none;box-shadow:0 0 0 999px #101b1650}
+.face-guide[data-face=search] .face-oval{border-color:#ff454d;animation:face-pulse .85s infinite alternate}
+.face-guide[data-face=ready] .face-oval{border-color:#5cff96;animation:face-pulse .85s infinite alternate}
+@keyframes face-pulse{from{opacity:1}to{opacity:.48}}
+@media(prefers-reduced-motion:reduce){.face-oval{animation:none!important}}
+.face-preview{width:min(100%,340px);border-radius:14px}
+.verified-provider{display:inline-grid;place-items:center;width:1.15em;height:1.15em;border-radius:50%;font-size:.85em;margin-inline:.25em;background:#2466ad;color:#fff;flex:none}
+.review-documents{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:14px 0}
+.review-documents figure{margin:0}
+.review-documents img{width:100%;max-height:620px;object-fit:contain;background:#f4f7f4}
+.listing-reviews{margin-top:18px}

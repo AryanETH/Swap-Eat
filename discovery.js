@@ -15,7 +15,7 @@ function restore() {
   }
 }
 
-export function createDiscovery({escape, icon, getPhotos, onChange, available, dietBadge, mapDirections, listingExpiry, cookedTime, publicContact, shareListingButton}) {
+export function createDiscovery({escape, icon, getPhotos, onChange, available, dietBadge, mapDirections, listingExpiry, cookedTime, publicContact, shareListingButton, verifiedBadge}) {
   const {saved, basket} = restore();
   const passed = new Set();
   const history = [];
@@ -63,7 +63,7 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
       !requests.some(request => request.listing === item.id && request.buyer === user?.uid));
     const pending = candidates.filter(item => !passed.has(item.id));
     const item = pending[0];
-    const signature = JSON.stringify([pending.length, candidates.length, history.length, item, item && distanceLabel(item)]);
+    const signature = JSON.stringify([pending.length, candidates.length, history.length, item, item && distanceLabel(item), item && verifiedBadge(item)]);
     if (activeCard === root && signature === presentation && root.querySelector('.swipe-shell, .swipe-empty')) return;
     if (activeCard !== root || root.dataset.listing !== item?.id) photoIndex = 0;
     activeCard = root;
@@ -100,7 +100,7 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
         <div class="swipe-caption">
           <div class="swipe-tags"><span class="swipe-tag">${escape(price(item))}</span>${dietBadge(item.diet)}</div>
           <h2 id="swipe-title">${escape(item.title)}</h2>
-          <p class="swipe-place">${icon('pin')}${place}</p>
+          <p class="swipe-place">${icon('pin')}${place}${verifiedBadge(item)}</p>
           <div class="swipe-pickup-meta">${listingExpiry(item)}${cookedTime(item)}<span>${icon('food')} ${escape(item.servings)} ${escape(item.unit || 'servings')}</span></div>
           <div class="swipe-links"><button class="swipe-details" data-item="${id}">Food details ${icon('arrow')}</button>
           ${mapDirections(item,'swipe-details')}${publicContact(item,'swipe-details')}${shareListingButton(item,'swipe-details')}</div>
@@ -258,7 +258,7 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
           <div class="actions">${item ? `<button class="secondary" data-item="${escape(id)}">Details</button>` : ''}
           ${canRequest ? isBasket ? `<button class="primary" data-request="${escape(id)}">Review pickup</button>`
             : `<button class="primary" data-save-action="add" data-listing="${escape(id)}" ${basket.has(id) ? 'disabled' : ''}>${basket.has(id) ? 'In basket' : 'Add to basket'}</button>`
-            : '<span class="muted">'+(item && available(item) && !inRange(item) ? 'Outside your 3 km pickup area' : 'Unavailable to request')+'</span>'}
+            : '<span class="muted">'+(item && available(item) && !inRange(item) ? 'Outside your search radius' : 'Unavailable to request')+'</span>'}
           <button class="secondary" data-save-action="${isBasket ? 'remove-basket' : 'remove-saved'}" data-listing="${escape(id)}">Remove</button></div></div></article>`;
       }).join('');
     }
