@@ -1,7 +1,7 @@
 import * as data from './data.js?v=welcome-1';
 import {bindAddressSuggestions,lookupPlaceName} from './address-search.js?v=welcome-1';
-import {mountWelcome} from './welcome.js?v=welcome-1';
-import {bindListingCamera} from './listing-camera.js?v=welcome-1';
+import {mountWelcome} from './welcome.js?v=mobile-requests-1';
+import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
 import {impactSource,landfillImpactMg,listedFoodGrams} from './impact.js?v=impact-1';
 import {createMap,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=provider-1';
 import {createDiscovery} from './discovery.js?v=welcome-1';
@@ -64,6 +64,9 @@ const locationKey = 'swap-eat-saved-locations-v1';
 let profile=null,profileLoading=false,profileResume=null,stopRegistrationCamera=null;
 let marketMap, mapPins, radius, radiusOutline, userMarker, showMap=true, picker;
 let listingCamera=null,welcomeCleanup=null,welcomeKind=null,placeLookupKey='',displayPlace='';
+let listingDetailsId;
+const collectedListingIds=new Set();
+const collectedPickupIds=new Set();
 let radiusMeters=3000, draggingRadius=false, fitRadius=true;
 let providerReview=null, verifiedProviders=new Set(), adminAllowed=false, stopPrivateUpdates=()=>{};
 let position, selectedAddressId=null, gpsLocation=false, gpsAttempt=0;
@@ -92,19 +95,21 @@ position=selectedAddress()?.point;
 function locationLabel(){
   const selected=selectedAddress();
   if(selected&&!unnamedLocation(selected.label))return selected.label;
-  if(!selected&&!gpsLocation&&profile?.address?.label)return profile.address.label;
-  return displayPlace || (gpsLocation?'Current location':selected?'Saved location':'Choose location');
+  const registeredAddress=!selected&&!gpsLocation&&profile?.address;
+  if(registeredAddress?.label&&!unnamedLocation(registeredAddress.label))return registeredAddress.label;
+  return displayPlace || (gpsLocation?'Current location':selected||registeredAddress?'Saved location':'Choose location');
 }
 function unnamedLocation(label){
   return label==='Pinned location'||/^[-+]?\d+(?:\.\d+)?\s*,\s*[-+]?\d+(?:\.\d+)?$/.test(label);
 }
 function resolveHeaderPlace(){
   const selected=selectedAddress();
-  const point=gpsLocation?position:selected&&unnamedLocation(selected.label)?selected.point:null;
+  const address=selected||profile?.address;
+  const point=gpsLocation?position:address&&unnamedLocation(address.label)?address.point:null;
   const key=point?point.lat+','+point.lng:'';
   if(key===placeLookupKey)return;
   placeLookupKey=key;displayPlace='';
-  if(!point)return;
+  if(!validPoint(point))return;
   lookupPlaceName(point).then(place=>{
     if(key!==placeLookupKey||!place)return;
     displayPlace=place;
@@ -121,8 +126,10 @@ const nearbyListing=item=>inPickupRange(position,item?.location,radiusMeters/100
 function updateLocationHeader(){
   const button=$('location');
   resolveHeaderPlace();
-  button.innerHTML=icon('pin')+escape(locationLabel().split(',').slice(0,2).join(','))+icon('chevron');
-  button.title=locationLabel();
+  const place=locationLabel();
+  button.innerHTML=icon('pin')+'<span class="location-name">'+escape(place.split(',').slice(0,2).join(','))+'</span>'+icon('chevron');
+  button.title=place;
+  button.setAttribute('aria-label','Change search location: '+place);
 }
 
 function changeLocation(point){
@@ -335,12 +342,40 @@ const discovery = createDiscovery({
     if (message) toast(message);
   }
 });
+function syncCollectedListings(items,pickups){
+  for(const item of items){
+    if(item.status==='collected')collectedListingIds.add(item.id);
+  }
+  for(const pickup of pickups){
+    if(pickup.status==='collected'){
+      collectedListingIds.add(pickup.listing);
+      collectedPickupIds.add(pickup.id);
+    }
+  }
+  listings=items.map(item=>collectedListingIds.has(item.id)&&item.status!=='collected'
+    ? {...item,status:'collected'} : item);
+  requests=pickups.map(pickup=>collectedPickupIds.has(pickup.id)&&pickup.status!=='collected'
+    ? {...pickup,status:'collected'} : pickup);
+  discovery.clearCollected(listings);
+  if(dialog.open&&collectedListingIds.has(listingDetailsId))dialog.close();
+}
 const options=(items,val='')=>items.map(x=>'<option'+(x===val?' selected':'')+'>'+escape(x)+'</option>').join('');
 function toast(message){clearTimeout(toastTimer);$('toast').textContent=message;toastTimer=setTimeout(()=>$('toast').textContent='',4200);}
 function fail(e){
   return ({'auth/invalid-credential':'Email or password is incorrect.','auth/email-already-in-use':'An account already uses this email.','auth/weak-password':'Use a password with at least six characters.','auth/network-request-failed':'Connection failed. Try again.','permission-denied':'This action is unavailable or has already been completed.'}[e.code]) || (e.code?'Connection or service error. Try again.':e.message);
 }
-const thumbnailSources=new Map();
+const listingPhotoRequests=new Map();
+const listingPhotoPattern=/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+function loadListingPhotos(item){
+  const key=item.id+':'+(item.updatedAt||0);
+  if(!listingPhotoRequests.has(key)){
+    listingPhotoRequests.set(key,data.getPhotos(item).then(photos=>Array.isArray(photos)?photos:[]).catch(()=>{
+      listingPhotoRequests.delete(key);
+      return [];
+    }));
+  }
+  return listingPhotoRequests.get(key);
+}
 function media(item,extra=''){
   const photo=/^[\d-]+[a-f\d-]*$/i.test(item.photo||'')?'https://images.unsplash.com/photo-'+item.photo+'?auto=format&fit=crop&w=720&q=82':'';
   const pending=!extra && (photo || item.photoCount);
@@ -574,16 +609,9 @@ function renderPickupGrid(output,items){
     };
     const existing=target.querySelector('img');
     if(existing){watch(existing);return;}
-    const mediaKey=item.id+':'+(item.updatedAt||0);
-    if(!thumbnailSources.has(mediaKey)){
-      thumbnailSources.set(mediaKey,data.getPhotos(item).catch(()=>{
-        thumbnailSources.delete(mediaKey);
-        return [];
-      }));
-    }
-    thumbnailSources.get(mediaKey).then(photos=>{
+    loadListingPhotos(item).then(photos=>{
       if(!target.isConnected)return;
-      if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photos[0]||'')){stop();return;}
+      if(!listingPhotoPattern.test(photos[0]||'')){stop();return;}
       const img=new Image();
       img.alt='';
       watch(img);
@@ -658,7 +686,7 @@ function expiredListing(item) {
   return item?.status==='expired'||(['available','reserved'].includes(item?.status)&&Date.parse(item.pickup)<=Date.now());
 }
 function myListings(){
-  const own=user?listings.filter(l=>l.owner===user.uid && l.status!=='removed').sort((a,b)=>b.createdAt-a.createdAt):[];
+  const own=user?listings.filter(l=>l.owner===user.uid && !['removed','collected'].includes(l.status)).sort((a,b)=>b.createdAt-a.createdAt):[];
   const rows=own.map(item=>{
     const id=escape(item.id);
     const actions=expiredListing(item)?'<button class="primary" data-repost="'+id+'">Repost</button>':
@@ -690,23 +718,53 @@ function pickupProgress(status) {
 function renderSaved() {
   discovery.collection($('main'), listings, user, requests, media, nearbyListing);
 }
+function renderRequestPhotos(main){
+  for(const gallery of main.querySelectorAll('[data-request-listing]')){
+    const listing=find(gallery.dataset.requestListing);
+    if(!listing?.photoCount&&!listing?.photos?.length)continue;
+    loadListingPhotos(listing).then(photos=>{
+      if(!gallery.isConnected)return;
+      const images=photos.filter(photo=>listingPhotoPattern.test(photo)).map((photo,index)=>{
+        const image=new Image();
+        image.alt=listing.title+' photo '+(index+1);
+        image.loading='lazy';
+        image.decoding='async';
+        image.src=photo;
+        return image;
+      });
+      if(images.length)gallery.replaceChildren(...images);
+    });
+  }
+}
 function myRequests(){
+  const main=$('main');
   const received=requestTab==='received';
   const items=user?requests.filter(r=>r[received?'owner':'buyer']===user.uid).sort((a,b)=>b.createdAt-a.createdAt):[];
-  $('main').innerHTML=rowTitle('Requests')+(!user?noAccount():'<div class="chips">'+['sent','received'].map(x=>'<button class="chip" aria-pressed="'+(requestTab===x)+'" data-tab="'+x+'">'+(x==='sent'?'Sent':'Received')+'</button>').join('')+'</div>'+
+  main.innerHTML=rowTitle('Requests')+(!user?noAccount():'<div class="chips">'+['sent','received'].map(x=>'<button class="chip" aria-pressed="'+(requestTab===x)+'" data-tab="'+x+'">'+(x==='sent'?'Sent':'Received')+'</button>').join('')+'</div>'+
   (items.length?items.map(r=>{
     const listing=find(r.listing);
     const closed=r.status==='pending' && !available(listing);
     const status=closed?'Unavailable':labels[r.status];
     const id=escape(r.id);
-    return '<div class="row"><div><strong>'+escape(r.status==='pending'&&listing?listing.title:r.title)+'</strong><p class="muted">'+date(r.status==='pending'&&listing?listing.pickup:r.pickup)+'</p>'+(r.message?'<p>'+escape(r.message)+'</p>':'')+pickupProgress(closed?'unavailable':r.status)+pickupDetails(r)+(r.status==='accepted'?'<p class="match-phone" data-request-phone="'+escape(r.id)+'">Loading contact…</p>':'')+'</div><div class="actions"><span class="badge">'+status+'</span>'+
+    const quantity=listing?.servings>0?listing.servings+' '+(listing.unit||'servings'):'';
+    const summary=listing?[listing.area,quantity,money(listing)].filter(Boolean).join(' · '):'';
+    return '<article class="row request-card'+(listing?' with-photos':'')+'">'+
+      (listing?'<div class="request-photos" data-request-listing="'+escape(listing.id)+'">'+media(listing,'request-photo')+'</div>':'')+
+      '<div class="request-card-body"><strong>'+escape(r.status==='pending'&&listing?listing.title:r.title)+'</strong>'+
+      (summary?'<p class="muted">'+escape(summary)+'</p>':'')+
+      '<p class="muted">Pickup by '+date(r.status==='pending'&&listing?listing.pickup:r.pickup)+'</p>'+
+      (r.message&&r.message.trim()!==r.pickupNote?.trim()?'<p>'+escape(r.message)+'</p>':'')+
+      pickupProgress(closed?'unavailable':r.status)+pickupDetails(r)+
+      (r.status==='accepted'?'<p class="match-phone muted" data-request-phone="'+id+'">Loading contact…</p>':'')+
+      '<div class="actions"><span class="badge">'+status+'</span>'+
     (['accepted','collected'].includes(r.status)?'<button class="secondary" data-chat="'+id+'">Pickup chat</button>':'')+
     (!data.isDemo&&r.status==='collected'&&!received&&['Swap','Deal'].includes(listing?.mode)?
       '<button class="secondary" data-rate-pickup="'+id+'">Rate pickup</button>':'')+
     (r.status==='accepted' && received?'<button class="primary" data-collected="'+id+'">Mark collected</button>':'')+
     (r.status==='accepted' && !received?'<button class="primary" data-pickup-code="'+id+'">Get pickup code</button><button class="secondary" data-match="'+id+'">View pickup</button>'+mapDirections(listing,'secondary'):'')+
-    (r.status==='accepted' && received?'<button class="secondary" data-release="'+id+'">Reopen listing</button>':'')+(r.status==='pending'?(received?(!closed?'<button class="primary" data-accept="'+id+'">Accept</button>':'')+'<button class="secondary" data-response="declined" data-id="'+id+'">Decline</button>':'<button class="secondary" data-response="cancelled" data-id="'+id+'">Cancel</button>'):'')+'</div></div>';
+    (r.status==='accepted' && received?'<button class="secondary" data-release="'+id+'">Reopen listing</button>':'')+(r.status==='pending'?(received?(!closed?'<button class="primary" data-accept="'+id+'">Accept</button>':'')+'<button class="secondary" data-response="declined" data-id="'+id+'">Decline</button>':'<button class="secondary" data-response="cancelled" data-id="'+id+'">Cancel</button>'):'')+'</div></div></article>';
   }).join(''):'<div class="empty">No '+requestTab+' requests.</div>'));
+  renderRequestPhotos(main);
 }
 function closeChatSubscription() {
   stopChat?.();
@@ -758,15 +816,16 @@ function loadMatchedPhones(){
   document.querySelectorAll('[data-request-phone]').forEach(node=>{
     const item=requests.find(r=>r.id===node.dataset.requestPhone);
     if(!item)return;
-    data.matchedPhone(item).then(phone=>{
+    const publicPhone=item.buyer===user?.uid?find(item.listing)?.publicPhone:null;
+    data.matchedPhone(item).catch(()=>null).then(phone=>{
       if (!node.isConnected) return;
-      const digits = phone?.replace(/[^+0-9]/g,'');
-      if (!digits || !/^\+?\d{7,20}$/.test(digits)) {node.textContent='Contact unavailable';return;}
+      const contact=[phone,publicPhone].find(value=>typeof value==='string'&&/^\+?\d{7,20}$/.test(value.replace(/[^+0-9]/g,'')));
+      if(!contact){node.textContent='Phone number unavailable';return;}
       const link = document.createElement('a');
-      link.href='tel:'+digits;
-      link.textContent='Call '+phone;
+      link.href='tel:'+contact.replace(/[^+0-9]/g,'');
+      link.textContent='Call '+contact;
       node.replaceChildren(link);
-    }).catch(()=>{if(node.isConnected)node.textContent='Contact unavailable';});
+    });
   });
 }
 function ratePickup(item){
@@ -915,6 +974,7 @@ function go(route){if(location.hash==='#'+route) navigate();else location.hash=r
 function modal(title,html){
   listingCamera?.stop();
   listingCamera=null;
+  listingDetailsId=undefined;
   closeChatSubscription();
   dialog.classList.toggle('listing-dialog',['List food','Edit listing','Repost listing'].includes(title));
   dialog.classList.toggle('filter-dialog',title==='Filters and sorting');
@@ -1023,7 +1083,11 @@ function confirmCollection(item) {
         if (error.code==='permission-denied') throw new Error('Pickup code is incorrect, expired, or already used.');
         throw error;
       }
+      collectedListingIds.add(item.listing);
+      collectedPickupIds.add(item.id);
+      syncCollectedListings(listings,requests);
       dialog.close();
+      render();
       toast(scores?'Pickup collected. Estimated impact added to the leaderboard.':'Pickup marked as collected.');
     });
   if (scores) {
@@ -1286,7 +1350,15 @@ function post(source=null,operation='new'){
   const pickupAddress=profile.address;
   const editing=operation==='edit';
   const title=editing?'Edit listing':source?'Repost listing':'List food';
-  form(title,'<div class="listing-fields"><label><span class="field-label">'+icon('food')+' Food name</span><input name="title" required maxlength="70" placeholder="e.g. Vegetable biryani" list="foodSuggestions"></label><datalist id="foodSuggestions">'+foodNames.map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
+  form(title,'<div class="listing-media"><section id="listingCamera" class="listing-camera"><h3>Food photos</h3>'+
+  '<video playsinline muted hidden></video><button type="button" data-camera-open class="secondary">'+icon('camera')+' Open camera</button>'+
+  '<button type="button" data-camera-capture class="primary" hidden>Take photo</button>'+
+  '<button type="button" data-camera-stop class="secondary" hidden>Close camera</button>'+
+  '<div class="listing-captures"></div><p class="muted" role="status">'+
+    (editing&&source?.photoCount?'Existing photos are kept unless you take new ones.':'Take up to 3 photos.')+'</p></section>'+
+  '<div class="listing-pickup"><strong>Pickup location</strong><p>'+escape(pickupAddress.label)+'</p>'+
+  '<small class="muted">From the address you saved during registration.</small></div></div>'+
+  '<div class="listing-fields"><label><span class="field-label">'+icon('food')+' Food name</span><input name="title" required maxlength="70" placeholder="e.g. Vegetable biryani" list="foodSuggestions"></label><datalist id="foodSuggestions">'+foodNames.map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
   '<div class="pair"><label>Category<select name="category">'+options(categories)+'</select></label><label>Offer<select name="mode"><option value="Share">Free share</option><option value="Swap">Swap</option><option value="Deal">Paid deal</option></select></label></div>'+
   '<label><span class="field-label">'+icon('plate')+' Food type</span><select name="diet" required><option value="">Select Veg or Non-veg</option>'+
     options(diets)+'</select></label>'+
@@ -1295,15 +1367,7 @@ function post(source=null,operation='new'){
     localDateTime(Date.now())+'" '+(!editing||source?.cookedAt?'required':'')+'>'+
     '<small class="muted">Enter the actual date and time the food was cooked or prepared.</small></label>'+
   '<label><span class="field-label">'+icon('time')+' Listing expiry</span><input type="datetime-local" name="pickup" required value="'+defaultPickupDeadline()+'">'+
-    '<small class="muted">Defaults to two hours from now. You can change the pickup deadline.</small></label>'+
-  '<section id="listingCamera" class="listing-camera"><h3>Food photos</h3>'+
-  '<video playsinline muted hidden></video><button type="button" data-camera-open class="secondary">'+icon('camera')+' Open camera</button>'+
-  '<button type="button" data-camera-capture class="primary" hidden>Take photo</button>'+
-  '<button type="button" data-camera-stop class="secondary" hidden>Close camera</button>'+
-  '<div class="listing-captures"></div><p class="muted" role="status">'+
-    (editing&&source?.photoCount?'Existing photos are kept unless you take new ones.':'Take up to 3 photos.')+'</p></section>'+
-  '<div class="listing-pickup"><strong>Pickup location</strong><p>'+escape(pickupAddress.label)+'</p>'+
-  '<small class="muted">This profile location will be visible on your listing.</small></div></div>',
+    '<small class="muted">Defaults to two hours from now. You can change the pickup deadline.</small></label></div>',
   editing?'Save changes':source?'Publish new listing':'Publish listing',async values=>{
     const pickup=new Date(values.pickup);
     if(!values.title.trim()) throw new Error('Enter a food name.');
@@ -1350,15 +1414,17 @@ function post(source=null,operation='new'){
   listingForm.elements.mode.addEventListener('change',syncPrice);
   syncPrice();
   listingCamera=bindListingCamera($('listingCamera'));
+  if(!editing)listingCamera.open();
 }
 function details(item){
-  if(!item)return;
+  if(!item||item.status==='collected')return;
   const requested=requests.some(r=>r.listing===item.id && r.buyer===user?.uid);
   const call=available(item)&&nearbyListing(item)&&item.owner!==user?.uid
     ? requested?'<span class="badge">Request sent</span>':'<button class="primary" data-request="'+escape(item.id)+'">'+(item.mode==='Swap'?'Offer a swap':'Request food')+'</button>'
     : '<span class="badge">'+(available(item)&&item.owner===user?.uid?'Your listing':available(item)?'Outside your search radius':'Unavailable')+'</span>';
   modal(item.title,media(item,'modal-photo')+'<div id="listingPhotos" class="photo-gallery"></div><div class="stack"><div class="line">'+icon('pin')+escape(item.area)+' · '+escape(item.providerName||item.provider)+verifiedBadge(item)+(item.providerName?' · '+escape(item.provider):'')+'</div><div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+cookedTime(item)+'</div><div class="line">'+icon('food')+item.servings+' '+escape(item.unit||'servings')+' · '+money(item)+'</div><div class="actions">'+call+mapDirections(item,'secondary')+publicContact(item,'secondary')+shareListingButton(item)+'</div></div>');
   const gallery=$('listingPhotos');
+  listingDetailsId=item.id;
   if(item.mode!=='Share'){
     const section=document.createElement('section');
     section.className='listing-reviews';
@@ -1512,10 +1578,25 @@ document.addEventListener('click',async e=>{
     }
     if(d.action==='close'){afterSignIn=null;dialog.close();}
     if(d.action==='logout'){profileResume=null;stopRegistrationCamera?.();await data.logout();dialog.close();toast('Signed out');}
+    if(d.action==='switch-login'){
+      profileResume=null;
+      stopRegistrationCamera?.();
+      await data.logout();
+      user=null;
+      go('home');
+      account('signin');
+    }
   }catch(err){toast(fail(err));}
 });
 dialog.addEventListener('cancel',()=>{afterSignIn=null;});
-dialog.addEventListener('close',()=>{if(!dialog.open){listingCamera?.stop();listingCamera=null;}closeChatSubscription();showQueuedMatch();});
+dialog.addEventListener('close',()=>{
+  if(dialog.open)return;
+  listingCamera?.stop();
+  listingCamera=null;
+  listingDetailsId=undefined;
+  closeChatSubscription();
+  showQueuedMatch();
+});
 document.addEventListener('error',e=>{if(e.target instanceof HTMLImageElement)e.target.remove();},true);
 window.addEventListener('hashchange',navigate);
 navigate();
@@ -1524,15 +1605,13 @@ data.start((l,r)=>{
   for (const request of r) {
     if (request.status==='accepted' && pending.has(request.id)) matchQueue.push(request.id);
   }
-  listings=l;
-  discovery.clearCollected(l);
-  requests=r;
+  syncCollectedListings(l,r);
   if (chatRequestId) {
-    const updated = r.find(request => request.id === chatRequestId);
+    const updated = requests.find(request => request.id === chatRequestId);
     if (!updated || !['accepted','collected'].includes(updated.status)) dialog.close();
     else if (updated.status === 'collected' && $('modal').querySelector('.pickup-chat form')) pickupChat(updated);
   }
-  data.expireListings(l);
+  data.expireListings(listings);
   render();
   showQueuedMatch();
 },who=>{
