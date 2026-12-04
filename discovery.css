@@ -248,3 +248,9 @@
 .handoff-code{font-size:clamp(1.6rem,7vw,2.4rem);letter-spacing:.15em}
 .listing-share{display:inline-flex;align-items:center;gap:5px}
 @media(max-width:650px){.profile-columns{grid-template-columns:1fr}}
+
+/* Listing preparation time and live expiry. */
+.listing-cooked{display:inline-flex;align-items:center;gap:5px;font-size:.82rem}
+.listing-cooked svg{width:14px;height:14px;flex:none}
+.expiry-countdown{font-variant-numeric:tabular-nums;white-space:nowrap}
+.swipe-pickup-meta{flex-wrap:wrap}
