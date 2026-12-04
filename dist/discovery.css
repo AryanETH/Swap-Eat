@@ -204,3 +204,9 @@
 .coordinate-picker button{min-height:40px}
 .show-provider-phone{display:flex!important;align-items:center;gap:8px}
 .show-provider-phone input{width:auto}
+
+.pickup-map-frame{position:relative;isolation:isolate}
+.pickup-map-frame #pickupMap{margin:0}
+.pickup-map-locate{position:absolute;z-index:1000;right:12px;bottom:25px;display:grid;place-items:center;width:44px;height:44px;padding:0;border:1px solid #cce0d3;border-radius:50%;background:#fff;color:#24543a;box-shadow:0 2px 8px #183a2940}
+.pickup-map-locate svg{width:22px;height:22px;pointer-events:none}
+.pickup-map-status:empty{margin:0;padding:0}

@@ -1,5 +1,5 @@
 import * as data from './data.js?v=listing-edit-1';
-import {createMap,distance,encodePhotos,inPickupRange,validPoint,pickupRadiusKm,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,lookupDeviceAddress} from './nearby.js?v=listing-edit-1';
+import {createMap,distance,encodePhotos,inPickupRange,validPoint,pickupRadiusKm,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl} from './nearby.js?v=pickup-map-1';
 import {createDiscovery} from './discovery.js?v=listing-edit-1';
 
 const paths={
@@ -227,9 +227,12 @@ function placeExactPin(button,setPin) {
 function useDevicePin(statusId,setPin,onLocated){
   if (!navigator.geolocation) throw new Error('GPS is unavailable in this browser.');
   const status=$(statusId);
+  const originalPin=statusId==='pinStatus'?pickupPin:placeDraft;
   status.textContent='Finding your current location…';
   navigator.geolocation.getCurrentPosition(({coords})=>{
     if (!status.isConnected || !dialog.open) return;
+    const currentPin=statusId==='pinStatus'?pickupPin:placeDraft;
+    if (currentPin!==originalPin) return;
     const point={lat:coords.latitude,lng:coords.longitude};
     if (!validPoint(point)) {
       status.textContent='This GPS fix could not be used. Choose a point on the map.';
@@ -260,25 +263,9 @@ function rememberPickupAddress(point,label) {
     localStorage.setItem('swap-eat-pickup-address:'+user.uid,JSON.stringify({point,label}));
   } catch {}
 }
-async function prefillPickupAddress(point,status) {
+function prefillPickupAddress(point) {
   const field=$('pickupAddress');
-  const original=field.value;
-  if (original.trim() && original!==field.dataset.suggestion) return;
-  const pin=pickupPin;
-  status.textContent='Looking up the pickup area…';
-  let suggestion='';
-  try {suggestion=await lookupDeviceAddress(point);} catch {}
-  if (!field.isConnected || !dialog.open || pickupPin!==pin) return;
-  if (field.value!==original) {
-    status.textContent='GPS pin selected. Your address edits were kept.';
-    return;
-  }
-  const saved=suggestion?'':recentPickupAddress(point);
-  field.value=suggestion||saved;
-  field.dataset.suggestion=field.value;
-  status.textContent=suggestion?'Suggested area added. Check and edit the pickup address.'
-    : saved?'Reused your last pickup address nearby. You can edit it.'
-    : 'GPS pin selected. Enter the public pickup address.';
+  if (field && !field.value.trim()) field.value=recentPickupAddress(point);
 }
 function dietBadge(diet){
   const variant=diet==='Veg'?'veg':diet==='Non-veg'?'nonveg':'unknown';
@@ -826,13 +813,10 @@ function post(source=null,operation='new'){
   '<label><span class="field-label">'+icon('camera')+' Photos (up to 3)</span><input id="photos" type="file" accept="image/*" multiple></label><div id="photoList" class="muted" aria-live="polite"></div>'+
   '</div><div class="listing-location"><label><span class="field-label">'+icon('pin')+' Public pickup address</span><input id="pickupAddress" name="area" required maxlength="90" placeholder="e.g. Civil Lines, Raipur"></label>'+
     '<p class="muted">Pinch to zoom, then tap or drag the pin onto the public pickup spot.</p>'+
-    '<div id="pickupMap" class="map picker" aria-label="Pick a public pickup point"></div>'+coordinatePicker('pickup-coordinates')+
-    '<button type="button" class="secondary" data-action="pickup-location" aria-describedby="addressLookupNotice">'+icon('locate')+' Use current location</button>'+
-    '<p id="addressLookupNotice" class="muted">This sends your GPS coordinates to BigDataCloud to suggest an editable pickup address. To skip lookup, place the pin on the map.</p>'+
-    '<div id="pinStatus" class="muted" role="status">No pickup pin selected.</div>'+
-  '<label><span class="field-label">'+icon('phone')+' Public phone for this listing <small>(optional)</small></span>'+
-    '<input name="publicPhone" type="tel" maxlength="22" placeholder="e.g. +91 98765 43210">'+
-    '<small class="muted">Anyone viewing this listing can see a number entered here.</small></label>'+
+    '<div class="pickup-map-frame"><div id="pickupMap" class="map picker" aria-label="Pick a public pickup point"></div>'+
+    '<button class="pickup-map-locate" type="button" data-action="pickup-location" aria-label="Use current location" title="Use current location">'+
+      icon('locate')+'</button></div>'+
+    '<div id="pinStatus" class="pickup-map-status muted" role="status"></div>'+
   '<label>Ingredients and allergens<textarea name="ingredients" maxlength="400" rows="2" placeholder="List ingredients and known allergens"></textarea></label></div>',
   editing?'Save changes':source?'Publish new listing':'Publish listing',async values=>{
     const pickup=new Date(values.pickup);
@@ -845,12 +829,12 @@ function post(source=null,operation='new'){
     const price=Number(values.price||0);
     const mode=price>0?'Deal':values.mode;
     if(mode==='Deal'&&price<=0)throw new Error('Enter a price above ₹0 for this deal.');
-    const {publicPhone:rawPhone,...listing}=values;
-    const publicPhone=rawPhone.trim().replace(/[ ()-]/g,'');
-    if (rawPhone.trim() && !/^\+?[0-9]{7,15}$/.test(publicPhone)) throw new Error('Enter a valid public contact number or leave it blank.');
+    const approvedPhone=source?source.publicPhone:profile.showPublicPhone?profile.phone:null;
+    const normalizedPhone=(approvedPhone||'').replace(/[ ()-]/g,'');
+    const publicPhone=/^\+?[0-9]{7,15}$/.test(normalizedPhone)?normalizedPhone:'';
     const files=$('photos').files;
     const photos=files.length?await encodePhotos(files):undefined;
-    const entry={...listing,...(publicPhone?{publicPhone}:{}),mode,location:pickupPoint,area:values.area.trim(),
+    const entry={...values,...(publicPhone?{publicPhone}:{}),mode,location:pickupPoint,area:values.area.trim(),
       providerName:source?.providerName||profile.providerName,title:values.title.trim(),ingredients:values.ingredients.trim(),
       servings:Number(values.servings),price,pickup:pickup.toISOString(),pickupAt:pickup.getTime()};
     if (editing) await data.updateListing(source.id,entry,photos);
@@ -860,7 +844,6 @@ function post(source=null,operation='new'){
   });
   const listingForm=$('modal').querySelector('form');
   const fields=listingForm.elements;
-  fields.publicPhone.value=source?source.publicPhone||'':profile.showPublicPhone?profile.phone||'':'';
   if (source) {
     for (const key of ['title','category','mode','diet','provider','servings','unit','price','area','ingredients']) {
       if (source[key]!=null) fields[key].value=source[key];
@@ -891,7 +874,7 @@ function post(source=null,operation='new'){
       }
       setPickup(latlng.wrap());
     });
-  }else $('pinStatus').textContent='Map did not load. Enter coordinates or use your current location.';
+  }else $('pinStatus').textContent='Map did not load. Try the location icon or reload the page.';
   if (originalPin) setPickup(originalPin);
 }
 let pickupMarker;
@@ -995,7 +978,6 @@ document.addEventListener('click',async e=>{
     if(d.action==='add-address') addAddress();
     if(d.action==='address-location') useDevicePin('addressStatus',setAddressPin);
     if(d.action==='browse-coordinates') placeExactPin(btn,setAddressPin);
-    if(d.action==='pickup-coordinates') placeExactPin(btn,setPickup);
     if(d.action==='detect-location'){if(dialog.open)dialog.close();locate();}
     if(d.route){if(d.route==='requests' && requests.some(r=>r.owner===user?.uid && r.status==='pending'))requestTab='received';go(d.route);}
     if(d.filter){
