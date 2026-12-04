@@ -19,7 +19,7 @@ service cloud.firestore {
         d.category in ['Meals','Bakery','Produce'] &&
         d.mode in ['Share','Swap','Deal'] &&
         d.provider in ['Community','Kitchen','Restaurant','Café','Store'] &&
-        d.area in ['Lalghati','Karond','Gandhi Nagar','Other'] &&
+        d.area is string && d.area.size() > 0 && d.area.size() <= 90 &&
         d.servings is number && d.servings >= 0.01 && d.servings <= 10000 &&
         (!('unit' in d) || d.unit in ['servings','pieces','kg','g','litres','ml']) &&
         d.price is number && (d.mode == 'Deal' ? d.price > 0 && d.price <= 10000 : d.price == 0) &&
