@@ -408,6 +408,7 @@ export async function completePickup(item, code, grams = null) {
       cache.impactScore=addImpact(cache.impactScore,listing,item.id,grams);
       original.impactGrams=grams;
     }
+    if (listing) listing.status='collected';
     original.status='collected';
     delete cache.pickupCodes[item.id];
     demoSave();
@@ -418,15 +419,17 @@ export async function completePickup(item, code, grams = null) {
     const original = (await tx.get(target)).data();
     if (original?.owner !== currentUser?.uid || original.status !== 'accepted')
       throw new Error('This pickup is already closed.');
+    const listingRef=ref('listings',original.listing);
+    const listing=(await tx.get(listingRef)).data();
+    if (!listing || listing.owner!==original.owner || listing.acceptedRequest!==item.id ||
+        !['reserved','expired'].includes(listing.status)) throw new Error('This food is no longer reserved for this pickup.');
     if (grams !== null) {
-      const listing = (await tx.get(ref('listings',original.listing))).data();
-      if (listing?.mode !== 'Swap' || listing.owner !== original.owner ||
-          listing.acceptedRequest !== item.id || !['reserved','expired'].includes(listing.status))
-        throw new Error('This pickup is no longer eligible for leaderboard credit.');
+      if (listing.mode!=='Swap') throw new Error('This pickup is no longer eligible for leaderboard credit.');
       const scoreRef = ref('impactLeaderboard',original.owner);
       const score = (await tx.get(scoreRef)).data();
       tx.set(scoreRef,addImpact(score,listing,item.id,grams));
     }
+    tx.update(listingRef,{status:'collected'});
     tx.set(F.doc(target,'handoff','confirmation'),{code,acknowledgedAt:F.serverTimestamp()});
     tx.update(target,{status:'collected',...(grams===null?{}:{impactGrams:grams})});
   });

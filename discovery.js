@@ -282,5 +282,14 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
     };
   }
 
-  return {deck, collection, clearRequested, get count() {return basket.size;}};
+  function clearCollected(items) {
+    let changed=false;
+    for(const item of items){
+      if(item.status!=='collected')continue;
+      if(saved.delete(item.id))changed=true;
+      if(basket.delete(item.id))changed=true;
+    }
+    if(changed)persist();
+  }
+  return {deck, collection, clearRequested, clearCollected, get count() {return basket.size;}};
 }
