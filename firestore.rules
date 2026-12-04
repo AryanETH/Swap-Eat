@@ -14,13 +14,14 @@ service cloud.firestore {
     }
     function validListing(d) {
       return d.keys().hasOnly(['title','category','mode','provider','area','servings',
-          'price','pickup','pickupAt','ingredients','owner','status','createdAt','providerName','location','photoCount','unit']) &&
+          'price','pickup','pickupAt','ingredients','owner','status','createdAt','providerName','location','photoCount','unit','diet']) &&
         d.title is string && d.title.size() > 0 && d.title.size() <= 70 &&
         d.category in ['Meals','Bakery','Produce'] &&
         d.mode in ['Share','Swap','Deal'] &&
         d.provider in ['Community','Kitchen','Restaurant','Café','Store'] &&
         d.area is string && d.area.size() > 0 && d.area.size() <= 90 &&
         d.servings is number && d.servings >= 0.01 && d.servings <= 10000 &&
+        (!('diet' in d) || d.diet in ['Veg','Non-veg']) &&
         (!('unit' in d) || d.unit in ['servings','pieces','kg','g','litres','ml']) &&
         d.price is number && (d.mode == 'Deal' ? d.price > 0 && d.price <= 10000 : d.price == 0) &&
         d.providerName is string && d.providerName.size() > 0 && d.providerName.size() <= 60 &&
@@ -34,7 +35,10 @@ service cloud.firestore {
     }
     match /profiles/{uid} {
       allow read, write: if signedIn() && request.auth.uid == uid &&
-        (request.method == 'get' || (request.resource.data.keys().hasOnly(['name','phone']) &&
+        (request.method == 'get' || (request.resource.data.keys().hasOnly(['name','phone','provider','providerName']) &&
+          (!('provider' in request.resource.data) || request.resource.data.provider in ['Community','Kitchen','Restaurant','Café','Store']) &&
+          (!('providerName' in request.resource.data) || (request.resource.data.providerName is string &&
+            request.resource.data.providerName.size() > 0 && request.resource.data.providerName.size() <= 60)) &&
           request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60 &&
           request.resource.data.phone is string && request.resource.data.phone.size() >= 7 && request.resource.data.phone.size() <= 20));
     }
