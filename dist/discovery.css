@@ -121,3 +121,12 @@
 .card-directions:hover{background:#dcebd8}
 .field-label{font-weight:800;color:#234736}
 .listing-location button svg{width:16px;height:16px}
+
+.market-filter-panel{margin:12px 0;border:1px solid var(--swipe-edge);border-radius:13px;background:#fff}
+.market-filter-panel summary{cursor:pointer;color:var(--swipe-ink);font-weight:800;padding:11px 13px}
+.market-filter-body{padding:0 13px 12px}.market-filter-body .market-setting{flex-wrap:wrap;gap:10px}
+#addressMap,.listing-location #pickupMap,#liveMap{touch-action:none;overscroll-behavior:contain}
+#addressMap,.listing-location #pickupMap{height:clamp(220px,42dvh,360px)}
+.pickup-contact{display:inline-flex;align-items:center;gap:5px;font-size:.82rem;font-weight:800;text-decoration:none}
+.pickup-contact svg{width:15px;height:15px}.card-contact{margin:0 12px 12px;color:#23563b;padding:6px 8px}
+.swipe-links .pickup-contact{pointer-events:auto;color:#fff}

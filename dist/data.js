@@ -106,7 +106,7 @@ export async function getProfile(){
 }
 export async function saveProfile(name,phone,providerInfo={}){
   phone=phone.trim();
-  if(!/^[+0-9 ()-]{7,20}$/.test(phone))throw new Error('Enter a valid phone number.');
+  if(phone.length>20 || !/^\+?[0-9]{7,15}$/.test(phone.replace(/[ ()-]/g,'')))throw new Error('Enter a valid phone number.');
   await F.setDoc(ref('profiles',currentUser.uid),{name,phone,...providerInfo},{merge:true});
   await A.updateProfile(auth.currentUser,{displayName:name});
 }
@@ -186,6 +186,16 @@ export async function withdraw(id){
 }
 
 export async function release(item){
+  if (isDemo) {
+    const request=cache.requests.find(entry=>entry.id===item.id);
+    const listing=cache.listings.find(entry=>entry.id===item.listing);
+    if (request?.owner!==currentUser.uid || request.status!=='accepted' || listing?.status!=='reserved' ||
+        Date.parse(listing.pickup)<=Date.now()) throw new Error('This request is already closed.');
+    Object.assign(request,{status:'declined',pickupNote:''});
+    listing.status='available';
+    demoSave();
+    return;
+  }
   return F.runTransaction(db,async tx=>{
     const requestRef=ref('requests',item.id);
     const listingRef=ref('listings',item.listing);
@@ -200,6 +210,7 @@ export async function release(item){
 }
 
 export async function matchedPhone(item){
+  if (isDemo) return '';
   const other=currentUser.uid===item.owner?item.buyer:item.owner;
   const snapshot=await F.getDoc(F.doc(ref('requests',item.id),'contacts',other));
   return snapshot.exists()?snapshot.data().phone:'';

@@ -18,7 +18,7 @@ export function distance(a,b){
 
 export function createMap(element, center, zoom){
   if(!window.L) throw new Error('Map is unavailable. Try reloading.');
-  const map=L.map(element,{scrollWheelZoom:false}).setView([center.lat,center.lng],zoom);
+  const map=L.map(element,{touchZoom:true,scrollWheelZoom:true,zoomControl:true}).setView([center.lat,center.lng],zoom);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
     maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(map);

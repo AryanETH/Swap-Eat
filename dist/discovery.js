@@ -15,7 +15,7 @@ function restore() {
   }
 }
 
-export function createDiscovery({escape, icon, getPhotos, onChange, available, dietBadge, mapDirections, listingExpiry}) {
+export function createDiscovery({escape, icon, getPhotos, onChange, available, dietBadge, mapDirections, listingExpiry, publicContact}) {
   const {saved, basket} = restore();
   const passed = new Set();
   const history = [];
@@ -101,7 +101,7 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
           <h2 id="swipe-title">${escape(item.title)}</h2>
           <p>${place}</p><p>${listingExpiry(item)} · ${escape(item.servings)} ${escape(item.unit || 'servings')}</p>
           <div class="swipe-links"><button class="swipe-details" data-item="${id}">Food details ${icon('arrow')}</button>
-          ${mapDirections(item,'swipe-details')}</div>
+          ${mapDirections(item,'swipe-details')}${publicContact(item,'swipe-details')}</div>
         </div>
       </article>
       <div class="swipe-dock" aria-label="Listing actions">
