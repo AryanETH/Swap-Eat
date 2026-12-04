@@ -1,3 +1,14 @@
+export const pickupRadiusKm = 3;
+
+export function validPoint(point) {
+  return Boolean(point) && Number.isFinite(point.lat) && Math.abs(point.lat)<=90 &&
+    Number.isFinite(point.lng) && Math.abs(point.lng)<=180;
+}
+
+export function inPickupRange(origin, pickup) {
+  return validPoint(origin) && validPoint(pickup) && distance(origin,pickup)<=pickupRadiusKm;
+}
+
 const radians = degrees => degrees * Math.PI / 180;
 export function distance(a,b){
   const h = Math.sin(radians(b.lat-a.lat)/2)**2 +
