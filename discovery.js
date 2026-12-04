@@ -58,12 +58,43 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
     return item.mode === 'Deal' ? currency.format(item.price) : item.mode === 'Swap' ? 'Swap' : 'Free';
   }
 
-  function deck(root, items, user, requests, distanceLabel) {
+  function swipeActions(active){
+    return '<div class="swipe-dock" aria-label="Listing actions">'+
+      [['rewind','rewind','Undo',history.length],['skip','pass','Pass',active],['save','save','Save',active],['basket','bag','Basket',active]]
+        .map(([action,glyph,label,enabled])=>'<button type="button" class="swipe-action" data-swipe="'+action+'" '+(enabled?'':'disabled')+
+          '><span class="swipe-action-icon">'+icon(glyph)+'</span>'+label+'</button>').join('')+'</div>';
+  }
+
+  function savedPhotos(root,items){
+    const byId=new Map(items.map(item=>[item.id,item]));
+    root.querySelectorAll('[data-saved-photo]').forEach(row=>{
+      const item=byId.get(row.dataset.savedPhoto),target=row.querySelector('.media');
+      if(!target||!item?.photoCount&&!item?.photos?.length)return;
+      target.classList.add('thumbnail-loading');
+      getPhotos(item).then(sources=>{
+        if(!target.isConnected)return;
+        const source=Array.isArray(sources)&&sources.find(photo=>photoPattern.test(photo));
+        if(!source){target.classList.remove('thumbnail-loading');return;}
+        const image=new Image();
+        image.alt=item.title;
+        const done=()=>target.classList.remove('thumbnail-loading');
+        image.addEventListener('load',done,{once:true});
+        image.addEventListener('error',done,{once:true});
+        image.src=source;
+        target.querySelector('img')?.remove();
+        target.prepend(image);
+        if(image.complete)done();
+      }).catch(()=>target.classList.remove('thumbnail-loading'));
+    });
+  }
+
+  function deck(root, items, user, requests, distanceLabel, allListings, media) {
     const candidates = items.filter(item => available(item) && item.owner !== user?.uid &&
       !requests.some(request => request.listing === item.id && request.buyer === user?.uid));
     const pending = candidates.filter(item => !passed.has(item.id));
     const item = pending[0];
-    const signature = JSON.stringify([pending.length, candidates.length, history.length, item, item && distanceLabel(item), item && verifiedBadge(item)]);
+    const savedItems=item?[]:allListings.filter(food=>saved.has(food.id)&&food.status!=='collected'&&food.status!=='removed');
+    const signature = JSON.stringify([pending.length, candidates.length, history.length, item, item && distanceLabel(item), item && verifiedBadge(item),savedItems]);
     if (activeCard === root && signature === presentation && root.querySelector('.swipe-shell, .swipe-empty')) return;
     if (activeCard !== root || root.dataset.listing !== item?.id) photoIndex = 0;
     activeCard = root;
@@ -71,10 +102,15 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
     root.dataset.listing = item?.id || '';
     if (!item) {
       root.innerHTML = `<div class="swipe-empty"><h2>${candidates.length ? 'You’re caught up' : 'No food matches these filters'}</h2>
-        <p>${candidates.length ? 'Look through these listings again or open your saved food.' : 'Try another area, search or category.'}</p>
-        <div class="actions">${candidates.length ? '<button class="primary" data-swipe="restart">Review again</button>' : ''}
-        ${history.length ? '<button class="secondary" data-swipe="rewind">Undo last swipe</button>' : ''}
-        <button class="secondary" data-route="saved">Saved food</button></div></div>`;
+        ${candidates.length ? '<button class="secondary" data-swipe="restart">Review again</button>' : ''}</div>
+        ${swipeActions(false)}
+        <section class="swipe-saved" aria-labelledby="swipe-saved-title"><div class="section-head"><h2 id="swipe-saved-title">Saved food</h2>
+        <button class="secondary" data-route="saved">View all</button></div>${savedItems.length?savedItems.map(food=>
+          '<article class="saved-row" data-saved-photo="'+escape(food.id)+'">'+media(food,'saved-image')+
+          '<div class="saved-copy"><h3>'+escape(food.title)+'</h3><p>'+escape(food.area+' · '+price(food))+'</p>'+
+          '<button class="secondary" data-item="'+escape(food.id)+'">Details</button></div></article>').join(''):
+          '<div class="empty">Food you save will appear here.</div>'}</section>`;
+      savedPhotos(root,savedItems);
       root.onclick = event => {
         const action = event.target.closest('[data-swipe]')?.dataset.swipe;
         if (action === 'restart') {
@@ -92,7 +128,7 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
     root.innerHTML = `<div class="swipe-shell">
       <p class="swipe-count" aria-live="polite">${pending.length} ${pending.length === 1 ? 'listing' : 'listings'} nearby</p>
       <article class="swipe-card" tabindex="0" aria-labelledby="swipe-title" aria-describedby="swipe-hint">
-        <div class="swipe-photo">${icon('food')}</div>
+        <div class="swipe-photo${item.photoCount||item.photos?.length?' thumbnail-loading':''}">${icon('food')}</div>
         <div class="swipe-progress" role="img" hidden></div>
         <button class="swipe-photo-key prev" data-swipe="photo-prev" aria-label="Previous photo">‹</button>
         <button class="swipe-photo-key next" data-swipe="photo-next" aria-label="Next photo">›</button>
@@ -106,12 +142,7 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
           ${mapDirections(item,'swipe-details')}${publicContact(item,'swipe-details')}${shareListingButton(item,'swipe-details')}</div>
         </div>
       </article>
-      <div class="swipe-dock" aria-label="Listing actions">
-        <button class="swipe-action" data-swipe="rewind" ${history.length ? '' : 'disabled'}><span class="swipe-action-icon">${icon('rewind')}</span>Undo</button>
-        <button class="swipe-action" data-swipe="skip"><span class="swipe-action-icon">${icon('pass')}</span>Pass</button>
-        <button class="swipe-action" data-swipe="save"><span class="swipe-action-icon">${icon('save')}</span>Save</button>
-        <button class="swipe-action" data-swipe="basket"><span class="swipe-action-icon">${icon('bag')}</span>Basket</button>
-      </div>
+      ${swipeActions(true)}
       <p id="swipe-hint">Swipe left to pass, right to save, or up to add to your pickup basket.</p>
     </div>`;
 
@@ -156,6 +187,7 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
           photos = uploaded;
           showPhoto();
         }
+        imageWell.classList.remove('thumbnail-loading');
       });
     }
 
@@ -250,7 +282,7 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
       return [...ids].map(id => {
         const item = listingById.get(id);
         const canRequest = item && ready(item);
-        return `<article class="saved-row">
+        return `<article class="saved-row" data-saved-photo="${escape(id)}">
           ${item ? media(item, 'saved-image') : '<div class="saved-image"></div>'}
           <div class="saved-copy"><h3>${escape(item?.title || 'Listing unavailable')}</h3>
           <p>${item ? escape(item.area + ' · ' + price(item)) : 'This listing is no longer in the feed.'}</p>
@@ -270,6 +302,7 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
         : '<div class="empty">Add a listing to review its pickup.</div>'}</section>
       <section aria-labelledby="saved-title"><h2 id="saved-title">Saved food <small>${saved.size}</small></h2>
       ${saved.size ? rows(saved, false) : '<div class="empty">Listings you save will appear here.</div>'}</section></div></div>`;
+    savedPhotos(root,items);
     root.querySelector('.saved-page').onclick = event => {
       const button = event.target.closest('[data-save-action]');
       if (!button) return;

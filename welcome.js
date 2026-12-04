@@ -7,7 +7,7 @@ const stories=[
 const storyDuration=5000;
 export function mountWelcome(main,registration) {
   main.innerHTML='<section class="welcome-shell">'+
-    '<section class="welcome-story" aria-label="Ways to use Swap Eat"><div class="welcome-photo"><div class="welcome-image" role="img"></div></div>'+
+    '<section class="welcome-story" aria-label="Ways to use Swap Eat"><div class="welcome-photo"><div class="welcome-image image-loading" role="img"></div></div>'+
     '<div class="welcome-story-inner"><h2></h2><p class="welcome-description"></p>'+
     '<div class="welcome-controls"><div class="welcome-pages">'+stories.map((_,i)=>
       '<button type="button" data-story="'+i+'" aria-label="Show story '+(i+1)+'"></button>').join('')+
@@ -18,6 +18,10 @@ export function mountWelcome(main,registration) {
     '<button type="button" class="secondary" '+(registration?'data-action="switch-login"':'data-auth="signin"')+'>Log in</button></div>'+
     '</section></section>';
   const photo=main.querySelector('.welcome-image');
+  const preload=new Image();
+  preload.onload=()=>photo.classList.remove('image-loading');
+  preload.onerror=()=>photo.classList.remove('image-loading');
+  preload.src='./welcome-scenes-yellow.webp';
   const headline=main.querySelector('.welcome-story h2');
   const description=main.querySelector('.welcome-description');
   const dots=[...main.querySelectorAll('[data-story]')];

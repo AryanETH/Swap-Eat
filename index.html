@@ -9,15 +9,15 @@
 <link rel="icon" type="image/png" href="./swap-eat-logo.png">
 <link rel="apple-touch-icon" href="./swap-eat-logo.png">
 <link rel="stylesheet" href="./style.css?v=radius-svg-1">
-<link rel="stylesheet" href="./discovery.css?v=map-locate-1">
+<link rel="stylesheet" href="./discovery.css?v=pickup-impact-1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<script type="module" src="./app.js?v=browse-tabs-1"></script>
+<script type="module" src="./app.js?v=pickup-impact-1"></script>
 <style>.logo-image > * {display:none!important}</style>
 </head>
-<body>
+<body class="booting">
 <header><div class="top">
 <button type="button" class="location" id="location"></button>
 <a class="brand" href="#home" aria-label="Swap Eat home"><span class="logo logo-image" aria-hidden="true" style="background: center / contain no-repeat url(./swap-eat-logo.png)"></span>Swap<span class="green">Eat</span></a>
@@ -26,7 +26,7 @@
 <button class="primary desktop-post" data-action="post">+ List food</button>
 <button type="button" id="notificationBell" class="notification-bell" data-route="notifications" aria-label="Notifications" title="Notifications"><span id="notificationCount" aria-hidden="true" hidden></span></button>
 </div></header>
-<main id="main"></main>
+<main id="main"><section class="page-skeleton" role="status" aria-label="Loading Swap Eat"><span></span><span></span><div></div><span></span></section></main>
 <nav id="bottom" aria-label="Mobile navigation"></nav>
 <dialog id="dialog"><div id="modal"></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>

@@ -3,11 +3,45 @@
 export const impactSource = 'https://www.epa.gov/system/files/documents/2023-12/warm_organic_materials_v16_dec.pdf#page=10';
 export const landfillFactors = Object.freeze({Meals:551, Bakery:1091, Produce:254});
 export const maxFoodGrams = 10000000;
+export const foodNames='Aloo Paratha,Paneer Paratha,Gobi Paratha,Roti,Chapati,Naan,Kulcha,Puri,Bhatura,Thepla,Dosa,Masala Dosa,Idli,Vada,Uttapam,Upma,Poha,Dhokla,Khandvi,Handvo,Pav Bhaji,Vada Pav,Samosa,Kachori, pakora,Aloo Tikki,Chole Bhature,Chole,Rajma,Dal Tadka,Dal Fry,Dal Makhani,Moong Dal,Masoor Dal,Sambar,Rasam,Kadhi,Palak Paneer,Paneer Butter Masala,Shahi Paneer,Kadai Paneer,Matar Paneer,Paneer Tikka,Malai Kofta,Aloo Gobi,Aloo Matar,Bhindi Masala,Baingan Bharta,Dum Aloo,Jeera Aloo,Mixed Vegetable,Vegetable Korma,Chana Masala,Chana Dal,Khichdi,Vegetable Pulao,Jeera Rice,Lemon Rice,Curd Rice,Tamarind Rice,Vegetable Biryani,Chicken Biryani,Egg Biryani,Chicken Curry,Butter Chicken,Tandoori Chicken,Egg Curry,Fish Curry,Mutton Curry,Momos,Noodles,Fried Rice,Manchurian,Spring Roll,Sandwich,Burger,Pizza,Salad,Curd,Raita,Chutney,Achar,Gulab Jamun,Jalebi,Rasgulla,Rasmalai,Kheer,Halwa,Gajar Halwa,Besan Ladoo,Motichoor Ladoo,Barfi,Peda,Milk,Tea,Coffee,Lassi,Buttermilk,Fresh Fruit,Banana,Apple'.split(',').map(x=>x.trim());
+
+const tidyFoodName = name => String(name??'').trim().toLowerCase().replace(/\s+/g,' ');
+const presetNames = new Set([...foodNames,'Veg biryani','Grilled veggie sandwiches','Fresh sourdough loaf','Market-fresh bananas','Mixed garden greens','Chocolate muffins'].map(tidyFoodName));
+const lightPortions = new Set('Roti,Chapati,Naan,Kulcha,Puri,Bhatura,Thepla,Idli,Vada,Dhokla,Khandvi,Samosa,Kachori,pakora,Aloo Tikki,Momos,Spring Roll,Gulab Jamun,Jalebi,Rasgulla,Barfi,Peda,Besan Ladoo,Motichoor Ladoo,Chocolate muffins'.split(',').map(tidyFoodName));
+const drinks = new Set('Milk,Tea,Coffee,Lassi,Buttermilk'.split(',').map(tidyFoodName));
 
 export function listedFoodGrams(listing) {
-  if (!['kg','g'].includes(listing?.unit)) return null;
-  const grams = Math.round(Number(listing.servings) * (listing.unit === 'kg' ? 1000 : 1));
+  if (!listing) return null;
+  const name=tidyFoodName(listing.title);
+  const unit=listing.unit||'servings';
+  let gramsPerUnit;
+  if (unit==='kg'||unit==='g') gramsPerUnit=unit==='kg'?1000:1;
+  else if (drinks.has(name)&&(unit==='litres'||unit==='ml')) gramsPerUnit=unit==='litres'?1000:1;
+  else if (presetNames.has(name)&&['servings','pieces'].includes(unit)){
+    gramsPerUnit=lightPortions.has(name)?65:listing.category==='Bakery'?100:listing.category==='Produce'?150:drinks.has(name)?200:250;
+  }else return null;
+  const grams=Math.round(Number(listing.servings)*gramsPerUnit);
   return grams >= 1 && grams <= maxFoodGrams ? grams : null;
+}
+
+export function pickupImpact(listings,requests,uid){
+  const foods=new Map(listings.map(item=>[item.id,item]));
+  const tracked=new Set();
+  const totals={pickups:0,foodGrams:0,co2eMg:0};
+  if(!uid)return totals;
+  for(const request of requests){
+    if(request.owner!==uid||request.buyer===uid||request.status!=='collected'||tracked.has(request.listing))continue;
+    const food=foods.get(request.listing);
+    if(food?.status!=='collected'||food.owner!==uid||!Object.hasOwn(landfillFactors,food.category))continue;
+    const actual=request.impactGrams;
+    const grams=Number.isInteger(actual)&&actual>=1&&actual<=maxFoodGrams?actual:listedFoodGrams(food);
+    if(!grams)continue;
+    tracked.add(request.listing);
+    totals.pickups++;
+    totals.foodGrams+=grams;
+    totals.co2eMg+=landfillImpactMg(food.category,grams);
+  }
+  return totals;
 }
 
 export function landfillImpactMg(category, grams) {
