@@ -10,14 +10,27 @@ const demoItems = [
   ['Chocolate muffins','Bakery','Deal','Gandhi Nagar',5,40,'1607958996333-41aef7caefaa']
 ];
 const hour = 3600000;
+const demoLocations = [
+  {lat:23.2781,lng:77.3669},{lat:23.3023,lng:77.4090},
+  {lat:23.2929,lng:77.3454},{lat:23.3004,lng:77.4111},
+  {lat:23.2798,lng:77.3647},{lat:23.2948,lng:77.3475}
+];
 const freshDemo = () => ({listings: demoItems.map(([title, category, mode, area, servings, price, photo], i) => ({
   id:'sample-'+i,title,category,mode,area,servings,price,photo,owner:'sample',provider:i%2?'Kitchen':'Community',
   pickup:new Date(Date.now()+(3+i)*hour).toISOString(),createdAt:Date.now()-i*60000,
   ingredients:['Rice, vegetables, spices','Wheat bread, vegetables, cheese','Wheat flour, yeast, salt','Bananas','Mixed leafy greens','Wheat, milk, eggs, cocoa'][i],
-  status:'available'
+  status:'available',location:demoLocations[i]
 })), requests:[]});
 function demoRead(){
-  try { return JSON.parse(localStorage.getItem('swap-eat-demo-v1')) || freshDemo(); }
+  try {
+    const saved=JSON.parse(localStorage.getItem('swap-eat-demo-v1'));
+    if (!saved) return freshDemo();
+    for (const item of saved.listings) {
+      const match=/^sample-([0-5])$/.exec(item.id);
+      if (match && !item.location) item.location=demoLocations[Number(match[1])];
+    }
+    return saved;
+  }
   catch { return freshDemo(); }
 }
 let cache = isDemo ? demoRead() : null;
