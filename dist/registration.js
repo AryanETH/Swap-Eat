@@ -20,6 +20,39 @@ function frame(video) {
   return canvas;
 }
 
+const sampleWidth=40,sampleHeight=30;
+function sampleFrame(canvas,small,face){
+  const context=small.getContext('2d',{willReadFrequently:true});
+  context.drawImage(canvas,0,0,sampleWidth,sampleHeight);
+  const {data}=context.getImageData(0,0,sampleWidth,sampleHeight);
+  const pixels=new Uint8Array(sampleWidth*sampleHeight);
+  let faceLight=0,count=0;
+  const bounds={x:face.originX/canvas.width,y:face.originY/canvas.height,
+    width:face.width/canvas.width,height:face.height/canvas.height};
+  for(let i=0;i<pixels.length;i++){
+    const value=Math.round(.2126*data[i*4]+.7152*data[i*4+1]+.0722*data[i*4+2]);
+    pixels[i]=value;
+    const x=(i%sampleWidth+.5)/sampleWidth,y=(Math.floor(i/sampleWidth)+.5)/sampleHeight;
+    if(x>=bounds.x+bounds.width*.2&&x<=bounds.x+bounds.width*.8&&
+       y>=bounds.y+bounds.height*.18&&y<=bounds.y+bounds.height*.8){
+      faceLight+=value;count++;
+    }
+  }
+  return {pixels,bounds,light:count?faceLight/count:0};
+}
+
+export function cameraQuality(current,anchor) {
+  if(current.light<52)return 'dark';
+  if(current.light>233)return 'bright';
+  if(!anchor)return 'moving';
+  const a=current.bounds,b=anchor.bounds;
+  const displacement=Math.hypot(a.x+a.width/2-b.x-b.width/2,a.y+a.height/2-b.y-b.height/2);
+  const scaleShift=Math.max(Math.abs(a.width-b.width),Math.abs(a.height-b.height));
+  let changes=0;
+  for(let i=0;i<current.pixels.length;i++)changes+=Math.abs(current.pixels[i]-anchor.pixels[i]);
+  return displacement>.032||scaleShift>.065||changes/current.pixels.length>13?'moving':'steady';
+}
+
 function photoFrom(canvas) {
   for (const quality of [.78,.64,.5,.36]) {
     const image=canvas.toDataURL('image/jpeg',quality);
@@ -32,7 +65,10 @@ export function bindRegistrationCamera(form,onCapture) {
   const video=form.querySelector('video'), guide=form.querySelector('.face-guide');
   const preview=form.querySelector('.face-preview'),status=form.querySelector('.camera-status');
   const {camera,capture,retake,switchCamera}=form.elements;
-  let generation=0, timer, stream, facing='user', readyFrame, readySince;
+  const small=document.createElement('canvas');
+  small.width=sampleWidth;small.height=sampleHeight;
+  let generation=0, timer, stream, facing='user', readyFrame, readySince, anchor;
+  const resetCapture=()=>{readyFrame=undefined;readySince=undefined;capture.hidden=true;};
   const report=(value,state='')=>{
     if(status.textContent!==value)status.textContent=value;
     guide.dataset.face=state;
@@ -41,8 +77,8 @@ export function bindRegistrationCamera(form,onCapture) {
     generation++;
     clearTimeout(timer);timer=undefined;
     stream?.getTracks().forEach(track=>track.stop());
-    stream=undefined;video.srcObject=null;readyFrame=undefined;readySince=undefined;
-    guide.hidden=true;capture.hidden=true;switchCamera.hidden=true;
+    stream=undefined;video.srcObject=null;anchor=undefined;resetCapture();
+    guide.hidden=true;switchCamera.hidden=true;
   };
   function take(){
     if (!readyFrame) return;
@@ -82,13 +118,25 @@ export function bindRegistrationCamera(form,onCapture) {
             face.height>=canvas.height*.20 && face.height<=canvas.height*.72 &&
             x>=.34 && x<=.66 && y>=.25 && y<=.72;
           if(fit){
-            readyFrame=canvas;readySince??=performance.now();
-            capture.hidden=false;
-            report('Face detected. Hold still.','ready');
-            if(performance.now()-readySince>=900){take();return;}
+            const current=sampleFrame(canvas,small,face);
+            const quality=cameraQuality(current,anchor);
+            if(quality==='steady'){
+              readySince??=performance.now();
+              const steadyFor=performance.now()-readySince;
+              if(steadyFor>=450){
+                readyFrame=canvas;
+                capture.hidden=false;
+                report('Steady. Hold still for the photo.','ready');
+                if(steadyFor>=1250){take();return;}
+              }else report('Keep the camera still.','search');
+            }else{
+              resetCapture();
+              anchor=current;
+              report(({dark:'Move into better, even light.',bright:'Turn away from harsh light.',moving:'Hold the camera still.'})[quality],'search');
+            }
           } else {
-            readyFrame=undefined;readySince=undefined;capture.hidden=true;
-            report('Center one face inside the oval.','search');
+            resetCapture();anchor=undefined;
+            report('Center one face inside the oval against a plain background.','search');
           }
         }
         timer=setTimeout(()=>{

@@ -1,9 +1,11 @@
 import * as data from './data.js?v=provider-1';
+import {bindAddressSuggestions} from './address-search.js?v=location-1';
 import {impactSource,landfillImpactMg,listedFoodGrams} from './impact.js?v=impact-1';
 import {createMap,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=provider-1';
 import {createDiscovery} from './discovery.js?v=provider-1';
 
 const paths={
+  bell:'M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Zm-8 12a2 2 0 0 0 4 0',
   swap:'M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4',
   pin:'M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z M12 10h.01',
   search:'M21 21l-5-5m2-5a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
@@ -59,9 +61,9 @@ const worldCenter = {lat:20,lng:0};
 const locationKey = 'swap-eat-saved-locations-v1';
 let profile=null,profileLoading=false,profileResume=null,stopRegistrationCamera=null;
 let marketMap, mapPins, radius, userMarker, showMap=false, picker, pickupPin;
-let radiusMeters=3000, draggingRadius=false, marketplaceMode='feasting';
+let radiusMeters=3000, draggingRadius=false, fitRadius=true;
 let providerReview=null, verifiedProviders=new Set(), adminAllowed=false, stopPrivateUpdates=()=>{};
-let position, selectedAddressId=null;
+let position, selectedAddressId=null, gpsLocation=false, gpsAttempt=0;
 let placeDraft, addressMarker;
 const savedAddresses=readAddresses();
 
@@ -86,7 +88,7 @@ const selectedAddress=()=>savedAddresses.find(entry=>entry.id===selectedAddressI
 position=selectedAddress()?.point;
 const locationLabel=()=>{
   const selected=selectedAddress();
-  if (!selected) return profile?.address?.label || 'Choose location';
+  if (!selected) return gpsLocation?'Current location':profile?.address?.label || 'Choose location';
   return selected.label==='Pinned location' ? selected.point.lat.toFixed(3)+', '+selected.point.lng.toFixed(3) : selected.label;
 };
 const browseView=()=>view==='home'||view==='dashboard';
@@ -102,22 +104,51 @@ function updateLocationHeader(){
 
 function changeLocation(point){
   position=point;
-  marketMap?.setView([point.lat,point.lng],13);
+  fitRadius=true;
   render();
 }
 
 function chooseAddress(entry){
   if (!entry) return;
+  gpsAttempt++;gpsLocation=false;
   selectedAddressId=entry.id;
   saveAddresses();
   dialog.close();
   changeLocation(entry.point);
 }
 
+function useCurrentSearchLocation(button){
+  if(!navigator.geolocation){toast('Location is unavailable on this device. Choose a map pin instead.');return;}
+  const attempt=++gpsAttempt;
+  button.disabled=true;
+  const label=button.querySelector('strong');
+  if(label)label.textContent='Finding location…';
+  navigator.geolocation.getCurrentPosition(({coords})=>{
+    if(attempt!==gpsAttempt||!button.isConnected||!dialog.open)return;
+    const point={lat:coords.latitude,lng:coords.longitude};
+    if(!validPoint(point)||coords.accuracy>300){
+      button.disabled=false;if(label)label.textContent='Use current location';
+      toast('GPS is too approximate. Choose a map pin instead.');return;
+    }
+    gpsLocation=true;
+    selectedAddressId=null;
+    showMap=true;
+    dialog.close();
+    if(!browseView())go('home');
+    changeLocation(point);
+  },()=>{
+    if(attempt!==gpsAttempt||!button.isConnected)return;
+    button.disabled=false;if(label)label.textContent='Use current location';
+    toast('Location unavailable. Check browser permissions or choose a pin.');
+  },{enableHighAccuracy:true,timeout:12000,maximumAge:0});
+}
+
 function openLocation(){
   modal('Choose location','<div class="location-menu">'+
     '<button class="location-choice" data-action="add-address">'+icon('pin')+
-    '<span><strong>Choose on map</strong><small>Place a pin to search within 3 km</small></span></button>'+
+    '<span><strong>Search address or choose a pin</strong></span></button>'+
+    '<button class="location-choice" data-action="current-search-location">'+icon('locate')+
+    '<span><strong>Use current location</strong></span></button>'+
 
     (selectedAddress()?'<button class="location-choice" data-action="rename-pin">'+icon('pin')+
       '<span><strong>Rename selected pin</strong></span></button>':'')+
@@ -143,7 +174,7 @@ function renamePin(){
 function addAddress(){
   placeDraft=null;
   addressMarker=null;
-  form('Choose pickup search location','<label>Location name<input name="label" type="text" maxlength="90" required placeholder="e.g. Home, New Market"></label>'+
+  form('Choose pickup search location','<label>Search address<input name="label" type="text" maxlength="90" required autocomplete="off" placeholder="e.g. New Market, Bhopal"></label>'+
     '<p class="muted">Pinch with two fingers or use + and − to zoom. Tap to place a pin, then drag it to adjust.</p>'+
     '<div id="addressMap" class="map picker" aria-label="Choose a saved address on the map"></div>'+coordinatePicker('browse-coordinates')+
 
@@ -156,8 +187,12 @@ function addAddress(){
       savedAddresses.push(entry);
       chooseAddress(entry);
     },'<button type="button" class="secondary" data-action="choose-location">Back to locations</button>');
+  bindAddressSuggestions($('modal').querySelector('[name="label"]'),point=>{
+    picker?.setView(point,19,{animate:false});
+    setAddressPin(point);
+  });
   if (!window.L) {
-    $('addressStatus').textContent='The map did not load. You can still enter exact coordinates.';
+    $('addressStatus').textContent='The map did not load. You can use an address suggestion or enter coordinates.';
     return;
   }
   picker=createMap($('addressMap'),position||worldCenter,position?15:2);
@@ -308,12 +343,10 @@ function tabs(){
   const tabHtml=nav.map(([route,label,name])=>'<button data-route="'+route+'"'+(view===route?' aria-current="page"':'')+'>'+icon(name)+label+(route==='requests'&&pending?' ('+pending+')':route==='saved'&&discovery.count?' ('+discovery.count+')':'')+'</button>').join('');
   $('desktop').innerHTML=tabHtml;
   $('bottom').innerHTML=tabHtml;
-  document.querySelector('.desktop-post').hidden=marketplaceMode!=='listing';
-  const notificationCount=$('notificationCount');
+  const bell=$('notificationBell'),notificationCount=$('notificationCount');
+  if (!bell.querySelector('svg'))bell.prepend(document.createRange().createContextualFragment(icon('bell')));
   notificationCount.hidden=!providerReview&&!requests.length;
-  notificationCount.textContent=providerReview||requests.length?' •':'';
-  for (const button of $('modeBar').querySelectorAll('[data-mode]'))
-    button.setAttribute('aria-pressed',String(button.dataset.mode===marketplaceMode));
+  if(view==='notifications')bell.setAttribute('aria-current','page');else bell.removeAttribute('aria-current');
   updateLocationHeader();
   $('account').innerHTML=icon('user')+' '+(data.isDemo?'Demo':user?'Account':'Sign in');
 }
@@ -555,15 +588,16 @@ function renderMap(items,element){
     mapPins=L.layerGroup().addTo(marketMap);
   }
   marketMap.invalidateSize();
-  const point=position&&[position.lat,position.lng];
-  if(point){
-    if(!radius){
-      radius=L.circle(point,{radius:radiusMeters,color:'#356343',weight:1,fillOpacity:.09,interactive:false}).addTo(marketMap);
-      userMarker=L.circleMarker(point,{radius:7,color:'#2869b2',fillOpacity:1,interactive:false}).addTo(marketMap);
-    }else{radius.setLatLng(point);userMarker.setLatLng(point);}
-    radius.setRadius(radiusMeters).setStyle({dashArray:draggingRadius?'6 8':null});
-    if (draggingRadius) marketMap.fitBounds(radius.getBounds(),{padding:[20,20],maxZoom:18,animate:false});
-  }else if(radius){radius.remove();userMarker.remove();radius=null;}
+  if(!radius){
+    radius=L.circle(position,{radius:radiusMeters,color:'#176b48',weight:3,fillOpacity:.12,interactive:false}).addTo(marketMap);
+    userMarker=L.circleMarker(position,{radius:6,color:'#fff',weight:2,fillColor:'#236da8',fillOpacity:1,interactive:false}).addTo(marketMap);
+    fitRadius=true;
+  }else{radius.setLatLng(position);userMarker.setLatLng(position);}
+  radius.setRadius(radiusMeters).setStyle({dashArray:draggingRadius?'4 7':null});
+  if (draggingRadius || fitRadius) {
+    marketMap.fitBounds(radius.getBounds(),{padding:[25,25],maxZoom:19,animate:false});
+    fitRadius=false;
+  }
   if(marketMap.getPopup && marketMap.getPopup())return;
   const signature=items.filter(i=>i.location).map(i=>i.id+':'+i.status+':'+(i.updatedAt||0)).join(',');
   if(mapPins.signature===signature)return;
@@ -821,8 +855,6 @@ function render(){
 function navigate(){
   const route=location.hash.slice(1);
   const next=route==='explore'?'dashboard':['profile','admin','notifications'].includes(route)||nav.some(n=>n[0]===route)?route:'home';
-  if(next==='listings')marketplaceMode='listing';
-  else if(next==='home'||next==='dashboard')marketplaceMode='feasting';
   if(next!==view){clearNotificationListeners();stopRegistrationCamera?.();marketMap?.remove();marketMap=null;radius=null;view=next;if(browseView())browseLayout=view==='home'?'swipe':'grid'; $('main').replaceChildren();window.scrollTo(0,0);}
   render();
 }
@@ -1027,7 +1059,7 @@ function renderProfile(){
 }
 
 function privateAddressFields(address){
-  return '<label>Full address<input name="fullAddress" required autocomplete="street-address" maxlength="180" value="'+escape(address?.label||'')+'"></label>'+
+  return '<label>Full address<input name="fullAddress" required autocomplete="off" maxlength="180" value="'+escape(address?.label||'')+'"></label>'+
     '<div class="map profile-pin-map" aria-label="Set the address pin"></div>'+
     '<label>Coordinates<input name="pinCoordinates" placeholder="Latitude, longitude or map link" value="'+
     (address?.point?[address.point.lat,address.point.lng].join(', '):'')+'"></label>';
@@ -1040,31 +1072,35 @@ function fullPrivateAddress(form,point){
 }
 function bindPrivatePin(form,onSelect,existing){
   const input=form.elements.pinCoordinates,element=form.querySelector('.profile-pin-map');
-  if (!window.L){element.hidden=true;return ()=>{};}
   const first=existing?.point||position;
-  const map=createMap(element,first||worldCenter,first?18:3);
+  const map=window.L?createMap(element,first||worldCenter,first?18:3):null;
+  element.hidden=!map;
   let marker;
   function set(point){
     if(!validPoint(point))return;
     point={lat:Number(point.lat.toFixed(6)),lng:Number(point.lng.toFixed(6))};
     input.value=point.lat.toFixed(6)+', '+point.lng.toFixed(6);
     if(marker)marker.setLatLng(point);
-    else {
+    else if(map) {
       marker=L.marker(point,{draggable:true}).addTo(map);
       marker.on('dragend',()=>set(marker.getLatLng().wrap()));
     }
     onSelect(point);
   }
-  map.on('click',event=>{
+  map?.on('click',event=>{
     if(map.getZoom()<14){map.setView(event.latlng,16);return;}
     set(event.latlng.wrap());
   });
   input.onchange=()=>{
     const point=parsePickupCoordinates(input.value);
-    if(point){map.setView(point,20);set(point);}
+    if(point){map?.setView(point,20);set(point);}
   };
+  const closeSearch=bindAddressSuggestions(form.elements.fullAddress,point=>{
+    map?.setView(point,19,{animate:false});
+    set(point);
+  });
   if(existing?.point)set(existing.point);
-  return ()=>map.remove();
+  return ()=>{closeSearch();map?.remove();};
 }
 function editProfileAddress(){
   if(!user||!profile?.name||!profile?.phone)return toast('Save your legal name and phone number first.');
@@ -1094,7 +1130,7 @@ function openRegistration(kind,accountForm){
       '<label>FSSAI certificate photo<input name="licence" type="file" accept="image/*" required></label>'+
       '<label>Supporting permit or certificate photo (if applicable)<input name="supporting" type="file" accept="image/*"></label>'+
       '<p class="muted">Use clear photos. Documents are private and submitted details are not an official FSSAI verification. Check applicable documents on <a href="https://foscos.fssai.gov.in/" target="_blank" rel="noopener noreferrer">FoSCoS</a>.</p>':
-      '<p class="muted">Take a live photo. AI checks for one visible face on your device. This checks the photo, not your identity. The photo is saved privately with your registration.</p>'+
+      '<p class="muted">Face the camera against a plain background in good, even light. Your photo is checked on this device and saved privately with your registration.</p>'+
       '<div class="face-guide" hidden><video class="registration-camera" playsinline muted></video><span class="face-oval" aria-hidden="true"></span></div>'+
       '<img class="face-preview" alt="Captured registration photo" hidden><p class="camera-status" role="status"></p>'+
       '<button class="secondary" type="button" name="camera">'+icon('camera')+' Open camera</button>'+
@@ -1111,7 +1147,7 @@ function openRegistration(kind,accountForm){
   stopRegistrationCamera=cleanup;
   if (!business) {
     form.elements.camera.disabled=true;
-    import('./registration.js?v=provider-1').then(({bindRegistrationCamera})=>{
+    import('./registration.js?v=location-1').then(({bindRegistrationCamera})=>{
       if (form.isConnected && stopRegistrationCamera===cleanup) {
         stopCamera=bindRegistrationCamera(form,value=>{photo=value;});
         form.elements.camera.disabled=false;
@@ -1218,7 +1254,7 @@ function post(source=null,operation='new'){
   '<label><span class="field-label">'+icon('time')+' Listing expiry</span><input type="datetime-local" name="pickup" required value="'+defaultPickupDeadline()+'">'+
     '<small class="muted">Defaults to two hours from now. You can change the pickup deadline.</small></label>'+
   '<label><span class="field-label">'+icon('camera')+' Photos (up to 3)</span><input id="photos" type="file" accept="image/*" multiple></label><div id="photoList" class="muted" aria-live="polite"></div>'+
-  '</div><div class="listing-location"><label><span class="field-label">'+icon('pin')+' Public pickup address</span><input id="pickupAddress" name="area" required maxlength="90" placeholder="e.g. Civil Lines, Raipur"></label>'+
+  '</div><div class="listing-location"><label><span class="field-label">'+icon('pin')+' Public pickup address</span><input id="pickupAddress" name="area" required autocomplete="off" maxlength="90" placeholder="e.g. Civil Lines, Raipur"></label>'+
     '<div id="pickupMap" class="map picker" aria-label="Pick a public pickup point"></div>'+coordinatePicker('listing-coordinates')+
     '<div id="pinStatus" class="pickup-map-status muted" role="status"></div></div>',
   editing?'Save changes':source?'Publish new listing':'Publish listing',async values=>{
@@ -1285,6 +1321,10 @@ function post(source=null,operation='new'){
       setPickup(latlng.wrap());
     });
   }else $('pinStatus').textContent='Enter coordinates to set the pickup pin.';
+  bindAddressSuggestions(fields.area,point=>{
+    picker?.setView(point,19,{animate:false});
+    setPickup(point);
+  });
   if (originalPin) setPickup(originalPin);
 }
 let pickupMarker;
@@ -1394,7 +1434,7 @@ document.addEventListener('click',async e=>{
   const d=btn.dataset;
   try{
     if(btn.id==='account') go('profile');
-    if(d.mode)go(d.mode==='listing'?'listings':'home');
+    if(d.action==='current-search-location')useCurrentSearchLocation(btn);
     if(btn.id==='location'||d.action==='choose-location') openLocation();
     if(d.locationId) chooseAddress(savedAddresses.find(entry=>entry.id===d.locationId));
     if(d.action==='add-address') addAddress();
@@ -1442,7 +1482,7 @@ document.addEventListener('click',async e=>{
     if(d.action==='browse')go('dashboard');
     if(d.action==='map'){
       if(!window.L){toast('Map is unavailable. Try reloading.');return;}
-      showMap=!showMap;results();
+      showMap=!showMap;if(showMap)fitRadius=true;results();
     }
     if(d.action==='listing-coordinates')placeExactPin(btn,setPickup);
     if(d.action==='edit-profile-address')editProfileAddress();
@@ -1488,7 +1528,7 @@ data.start((l,r)=>{
   clearNotificationListeners();
   providerReview=null;adminAllowed=false;
   user=who;profile=null;profileLoading=Boolean(who&&!data.isDemo);
-  position=selectedAddress()?.point;
+  if(!gpsLocation)position=selectedAddress()?.point;
   if(who&&!data.isDemo)stopPrivateUpdates=data.watchProviderAccess(who.uid,value=>{
     if(user?.uid===who.uid){providerReview=value;render();}
   },allowed=>{
@@ -1497,7 +1537,7 @@ data.start((l,r)=>{
   if (profileLoading) data.getProfile().then(value=>{
     if (user?.uid===who.uid) {
       profile=value;
-      if(!selectedAddressId&&validPoint(profile?.address?.point)) position=profile.address.point;
+      if(!selectedAddressId&&!gpsLocation&&validPoint(profile?.address?.point)) position=profile.address.point;
     }
   }).catch(err=>toast(fail(err))).finally(()=>{
     if (user?.uid===who.uid) {profileLoading=false;render();}

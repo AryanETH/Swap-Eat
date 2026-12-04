@@ -9,12 +9,12 @@
 <link rel="icon" type="image/png" href="./swap-eat-logo.png">
 <link rel="apple-touch-icon" href="./swap-eat-logo.png">
 <link rel="stylesheet" href="./style.css?v=thumbnail-skeleton">
-<link rel="stylesheet" href="./discovery.css?v=provider-1">
+<link rel="stylesheet" href="./discovery.css?v=location-1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<script type="module" src="./app.js?v=provider-1"></script>
+<script type="module" src="./app.js?v=location-1"></script>
 <style>.logo-image > * {display:none!important}</style>
 </head>
 <body>
@@ -24,10 +24,7 @@
 <nav id="desktop" aria-label="Main navigation"></nav>
 <button id="account" class="secondary"></button>
 <button class="primary desktop-post" data-action="post">+ List food</button>
-</div><div id="modeBar" class="mode-bar" aria-label="Marketplace mode">
-<button type="button" data-mode="feasting" aria-pressed="true">Feasting</button>
-<button type="button" data-mode="listing" aria-pressed="false">Listing</button>
-<button type="button" data-route="notifications" aria-label="Notifications">Notifications<i id="notificationCount" hidden></i></button>
+<button type="button" id="notificationBell" class="notification-bell" data-route="notifications" aria-label="Notifications" title="Notifications"><span id="notificationCount" aria-hidden="true" hidden></span></button>
 </div></header>
 <main id="main"></main>
 <nav id="bottom" aria-label="Mobile navigation"></nav>
