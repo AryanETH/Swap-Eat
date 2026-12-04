@@ -1,5 +1,5 @@
 import * as data from './data.js?v=provider-1';
-import {createMap,distance,encodePhotos,inPickupRange,validPoint,pickupRadiusKm,defaultPickupDeadline,directionsUrl} from './nearby.js?v=provider-1';
+import {createMap,distance,encodePhotos,inPickupRange,validPoint,pickupRadiusKm,defaultPickupDeadline,directionsUrl,lookupDeviceAddress} from './nearby.js?v=provider-address-1';
 import {createDiscovery} from './discovery.js?v=provider-1';
 
 const paths={
@@ -212,12 +212,24 @@ function rememberPickupAddress(point,label) {
     localStorage.setItem('swap-eat-pickup-address:'+user.uid,JSON.stringify({point,label}));
   } catch {}
 }
-function prefillPickupAddress(point,status) {
+async function prefillPickupAddress(point,status) {
   const field=$('pickupAddress');
-  if (field.value.trim()) return;
-  field.value=recentPickupAddress(point);
-  status.textContent=field.value
-    ? 'Reused your last pickup address nearby. You can edit it.'
+  const original=field.value;
+  if (original.trim() && original!==field.dataset.suggestion) return;
+  const pin=pickupPin;
+  status.textContent='Looking up the pickup area…';
+  let suggestion='';
+  try {suggestion=await lookupDeviceAddress(point);} catch {}
+  if (!field.isConnected || !dialog.open || pickupPin!==pin) return;
+  if (field.value!==original) {
+    status.textContent='GPS pin selected. Your address edits were kept.';
+    return;
+  }
+  const saved=suggestion?'':recentPickupAddress(point);
+  field.value=suggestion||saved;
+  field.dataset.suggestion=field.value;
+  status.textContent=suggestion?'Suggested area added. Check and edit the pickup address.'
+    : saved?'Reused your last pickup address nearby. You can edit it.'
     : 'GPS pin selected. Enter the public pickup address.';
 }
 function dietBadge(diet){
@@ -679,7 +691,8 @@ function post(){
   '</div><div class="listing-location"><label><span class="field-label">'+icon('pin')+' Public pickup address</span><input id="pickupAddress" name="area" required maxlength="90" placeholder="e.g. Civil Lines, Raipur"></label>'+
     '<p class="muted">Tap the map or use GPS to set the public pickup point. Check the editable address before publishing.</p>'+
     '<div id="pickupMap" class="map picker" aria-label="Pick a public pickup point"></div>'+
-    '<button type="button" class="secondary" data-action="pickup-location">'+icon('locate')+' Use current location</button>'+
+    '<button type="button" class="secondary" data-action="pickup-location" aria-describedby="addressLookupNotice">'+icon('locate')+' Use current location</button>'+
+    '<p id="addressLookupNotice" class="muted">This sends your GPS coordinates to BigDataCloud to suggest an editable pickup address. To skip lookup, place the pin on the map.</p>'+
     '<div id="pinStatus" class="muted" role="status">No pickup pin selected.</div>'+
   '<label>Ingredients and allergens<textarea name="ingredients" maxlength="400" rows="2" placeholder="List ingredients and known allergens"></textarea></label></div>',
   'Publish listing',async values=>{
