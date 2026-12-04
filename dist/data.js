@@ -1,4 +1,5 @@
 import {firebaseConfig} from './firebase-config.js';
+import {landfillImpactMg} from './impact.js?v=impact-1';
 
 export const isDemo = !firebaseConfig;
 const demoItems = [
@@ -284,11 +285,41 @@ export async function sendPickupMessage(item,text) {
   return F.addDoc(F.collection(ref('requests',item.id),'messages'),{sender,text,sentAt:F.serverTimestamp()});
 }
 
-export async function completePickup(item) {
+export async function readLeaderboard() {
+  if (!currentUser) throw new Error('Sign in to view the leaderboard.');
+  const uid = currentUser.uid;
+  if (isDemo) {
+    const own = cache.impactScore || null;
+    return {own, leaders:own ? [{...own,id:uid}] : []};
+  }
+  const ranking = F.query(list('impactLeaderboard'),F.orderBy('co2eMg','desc'),F.limit(50));
+  const [top, own] = await Promise.all([F.getDocs(ranking),F.getDoc(ref('impactLeaderboard',uid))]);
+  return {own:own.exists() ? own.data() : null,leaders:top.docs.map(doc=>({...doc.data(),id:doc.id}))};
+}
+
+function addImpact(previous, listing, requestId, grams) {
+  return {
+    name:listing.providerName || 'Swap Eat member',
+    swaps:(previous?.swaps || 0) + 1,
+    foodGrams:(previous?.foodGrams || 0) + grams,
+    co2eMg:(previous?.co2eMg || 0) + landfillImpactMg(listing.category, grams),
+    lastRequest:requestId,
+  };
+}
+
+export async function completePickup(item, grams = null) {
   if (isDemo) {
     const original = cache.requests.find(request => request.id === item.id);
     if (original?.owner !== currentUser.uid || original.status !== 'accepted')
       throw new Error('This pickup is already closed.');
+    const listing=cache.listings.find(entry=>entry.id===original.listing);
+    if (grams !== null) {
+      if (listing?.mode !== 'Swap' || listing.owner !== currentUser.uid ||
+          !['reserved','expired'].includes(listing.status))
+        throw new Error('This pickup is no longer eligible for leaderboard credit.');
+      cache.impactScore=addImpact(cache.impactScore,listing,item.id,grams);
+      original.impactGrams=grams;
+    }
     original.status='collected';
     demoSave();
     return;
@@ -298,6 +329,17 @@ export async function completePickup(item) {
     const original = (await tx.get(target)).data();
     if (original?.owner !== currentUser?.uid || original.status !== 'accepted')
       throw new Error('This pickup is already closed.');
-    tx.update(target,{status:'collected'});
+    if (grams === null) {
+      tx.update(target,{status:'collected'});
+      return;
+    }
+    const listing = (await tx.get(ref('listings',original.listing))).data();
+    if (listing?.mode !== 'Swap' || listing.owner !== original.owner ||
+        listing.acceptedRequest !== item.id || !['reserved','expired'].includes(listing.status))
+      throw new Error('This pickup is no longer eligible for leaderboard credit.');
+    const scoreRef = ref('impactLeaderboard',original.owner);
+    const score = (await tx.get(scoreRef)).data();
+    tx.set(scoreRef,addImpact(score,listing,item.id,grams));
+    tx.update(target,{status:'collected',impactGrams:grams});
   });
 }

@@ -8,6 +8,37 @@ service cloud.firestore {
     function requestPath(id) {
       return /databases/$(database)/documents/requests/$(id);
     }
+    function impactPath(uid) {
+      return /databases/$(database)/documents/impactLeaderboard/$(uid);
+    }
+    function landfillFactor(category) {
+      // EPA WARM v16 Exhibit 1-10, mg CO2e per gram of food.
+      return category == 'Meals' ? 551 : category == 'Bakery' ? 1091 :
+        category == 'Produce' ? 254 : 0;
+    }
+    function validImpact(d, uid, before) {
+      let pickup = requestPath(d.lastRequest);
+      let previous = get(pickup).data;
+      let collected = getAfter(pickup).data;
+      let food = get(listingPath(previous.listing)).data;
+      let factor = landfillFactor(food.category);
+      return d.keys().hasOnly(['name','swaps','foodGrams','co2eMg','lastRequest']) &&
+        d.lastRequest is string && previous.status == 'accepted' &&
+        previous.owner == uid && previous.buyer != uid && collected.status == 'collected' &&
+        collected.impactGrams is int && collected.impactGrams >= 1 && collected.impactGrams <= 10000000 &&
+        food.mode == 'Swap' && food.owner == uid && food.acceptedRequest == d.lastRequest &&
+        food.status in ['reserved','expired'] && d.name == food.providerName && factor > 0 &&
+        d.swaps == before.swaps + 1 && d.foodGrams == before.foodGrams + collected.impactGrams &&
+        d.co2eMg == before.co2eMg + collected.impactGrams * factor;
+    }
+    match /impactLeaderboard/{uid} {
+      allow get: if signedIn();
+      allow list: if signedIn() && request.query.limit <= 50;
+      allow create: if signedIn() && request.auth.uid == uid &&
+        validImpact(request.resource.data, uid, {'swaps':0,'foodGrams':0,'co2eMg':0});
+      allow update: if signedIn() && request.auth.uid == uid &&
+        validImpact(request.resource.data, uid, resource.data);
+    }
     function active(listing) {
       return listing.status == 'available' &&
         listing.pickupAt > request.time.toMillis();
@@ -119,7 +150,11 @@ service cloud.firestore {
       }
       allow update: if signedIn() && resource.data.owner == request.auth.uid &&
         resource.data.status == 'accepted' && request.resource.data.status == 'collected' &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) ||
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','impactGrams']) &&
+            request.resource.data.impactGrams is int &&
+            request.resource.data.impactGrams >= 1 && request.resource.data.impactGrams <= 10000000 &&
+            getAfter(impactPath(request.auth.uid)).data.lastRequest == id));
       match /contacts/{uid} {
         allow create: if signedIn() && uid == request.auth.uid &&
           request.resource.data.keys().hasOnly(['phone']) &&
