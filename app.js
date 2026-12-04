@@ -4,7 +4,7 @@ import {mountWelcome} from './welcome.js?v=pickup-impact-1';
 import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
 import {foodNames,impactSource,landfillImpactMg,listedFoodGrams,pickupImpact} from './impact.js?v=pickup-impact-1';
 import {createMap,getCurrentLocation,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=map-locate-1';
-import {createDiscovery} from './discovery.js?v=pickup-impact-1';
+import {createDiscovery} from './discovery.js?v=menu-empty-1';
 
 const paths={
   bell:'M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Zm-8 12a2 2 0 0 0 4 0',
@@ -429,7 +429,7 @@ function dashboard(){
   '<output for="radiusSlider" id="radiusValue">'+radiusText()+'</output>'+
   '<button type="button" class="chip radius-toggle" data-action="map" id="mapToggle" aria-controls="liveMap"></button></section>'+
   '<div id="liveMap" class="map" aria-label="Live food pickup map"></div>'+dashboardCategoryPicker():'')+
-  (explore?'':'<div id="liveImpact"></div>')+'<div id="results"></div></section>';
+  '<div id="results"></div></section>';
   $('search').value=search;
   $('search').oninput=e=>{search=e.target.value;results();};
   if(explore){
@@ -530,8 +530,6 @@ function results(){
   $('quickSort').innerHTML=icon('sort')+' '+(sort==='new'?'Sort by':sortLabels[sort]);
   $('quickSort').setAttribute('aria-label','Sort by: '+sortLabels[sort]);
   $('count').textContent=items.length+' '+(items.length===1?'listing':'listings');
-  const tracker=$('liveImpact');
-  if(tracker)tracker.innerHTML=liveImpactCard();
   const output = $('results');
   if (!position) {
     gridPresentation.delete(output);
@@ -546,7 +544,7 @@ function results(){
     if (!output.classList.contains('swipe-results')) output.replaceChildren();
     output.classList.add('swipe-results');
     discovery.deck(output, items, user, requests, item => position && item.location
-      ? distance(position,item.location).toFixed(1)+' km' : '',listings,media);
+      ? distance(position,item.location).toFixed(1)+' km' : '');
     return;
   }
   output.classList.remove('swipe-results');
@@ -1026,12 +1024,6 @@ function co2Weight(mg) {
   if (mg>0 && mg<1000) return '<0.001 kg CO₂e';
   return impactNumber.format(mg/1000000)+' kg CO₂e';
 }
-function liveImpactCard(){
-  const earned=pickupImpact(listings,requests,user?.uid);
-  return '<button type="button" class="impact-live" data-action="leaderboard">'+icon('leaf')+
-    '<span><strong>Live CO₂e tracker</strong><small>'+earned.pickups+' verified '+(earned.pickups===1?'pickup':'pickups')+' · '+foodWeight(earned.foodGrams)+' rescued</small></span>'+
-    '<strong>'+escape(co2Weight(earned.co2eMg))+'</strong></button>';
-}
 async function leaderboard() {
   if (!user) return;
   const uid=user.uid;
@@ -1418,14 +1410,11 @@ function post(source=null,operation='new'){
   '<button type="button" data-camera-capture class="primary" hidden>Take photo</button>'+
   '<button type="button" data-camera-stop class="secondary" hidden>Close camera</button>'+
   '<div class="listing-captures"></div><p class="muted" role="status">'+
-    (editing&&source?.photoCount?'Existing photos are kept unless you take new ones.':'Take up to 3 photos.')+'</p>'+
-  '<button type="button" class="secondary" id="scanMeal">'+icon('camera')+' AI meal scan</button>'+
-  '<p class="muted">The first scan downloads about 250 MB. The photo stays on this device.</p>'+
-  '<p class="muted" id="mealScanStatus" role="status"></p></section>'+
+    (editing&&source?.photoCount?'Existing photos are kept unless you take new ones.':'Take up to 3 photos.')+'</p></section>'+
   '<div class="listing-pickup"><strong>Pickup location</strong><p>'+escape(pickupAddress.label)+'</p>'+
   '<small class="muted">From the address you saved during registration.</small></div></div>'+
   '<div class="listing-fields"><label><span class="field-label">'+icon('food')+' Food name</span><input name="title" required maxlength="70" placeholder="e.g. Vegetable biryani" list="foodSuggestions"></label><datalist id="foodSuggestions">'+foodNames.map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
-  '<label>Meal description<textarea name="description" rows="3" maxlength="400" placeholder="Describe the meal for the person picking it up."></textarea><small class="muted">Review any AI draft and add known ingredients or allergens yourself.</small></label>'+
+  '<label>Meal description<textarea name="description" rows="3" maxlength="400" placeholder="Describe the meal for the person picking it up."></textarea></label>'+
   '<p id="listingImpactEstimate" class="impact-preview" role="status"></p>'+
   '<div class="pair"><label>Category<select name="category">'+options(categories)+'</select></label><label>Offer<select name="mode"><option value="Share">Free share</option><option value="Swap">Swap</option><option value="Deal">Paid deal</option></select></label></div>'+
   '<label><span class="field-label">'+icon('plate')+' Food type</span><select name="diet" required><option value="">Select Veg or Non-veg</option>'+
@@ -1433,9 +1422,9 @@ function post(source=null,operation='new'){
   '<div class="pair"><label>Quantity<input type="number" name="servings" required min="0.01" max="10000" step="0.01" value="1"></label><label>Unit<select name="unit"><option>servings</option><option>pieces</option><option>kg</option><option>g</option><option>litres</option><option>ml</option></select></label><label>Price in ₹<input type="number" inputmode="decimal" name="price" min="0" max="10000" step="0.01" value="0"></label></div>'+
   '<label><span class="field-label">'+icon('food')+' Cooked at</span><input type="datetime-local" name="cookedAt" max="'+
     localDateTime(Date.now())+'" '+(!editing||source?.cookedAt?'required':'')+'>'+
-    '<small class="muted">Enter the actual date and time the food was cooked or prepared.</small></label>'+
+    '</label>'+
   '<label><span class="field-label">'+icon('time')+' Listing expiry</span><input type="datetime-local" name="pickup" required value="'+defaultPickupDeadline()+'">'+
-    '<small class="muted">Defaults to two hours from now. You can change the pickup deadline.</small></label></div>',
+    '</label></div>',
   editing?'Save changes':source?'Publish new listing':'Publish listing',async values=>{
     const pickup=new Date(values.pickup);
     if(!values.title.trim()) throw new Error('Enter a food name.');
@@ -1482,29 +1471,6 @@ function post(source=null,operation='new'){
   listingForm.elements.mode.addEventListener('change',syncPrice);
   syncPrice();
   listingCamera=bindListingCamera($('listingCamera'));
-  const camera=listingCamera,scan=$('scanMeal'),scanStatus=$('mealScanStatus');
-  scan.onclick=async()=>{
-    scan.disabled=true;
-    const before=fields.description.value;
-    try{
-      const photo=camera.photos().at(-1)||(editing&&source?(await loadListingPhotos(source))[0]:null);
-      if(!photo)throw new Error('Take a meal photo before scanning.');
-      scanStatus.textContent='Loading the on-device model and scanning the photo…';
-      const {describeMeal}=await import('./meal-description.js?v=pickup-impact-1');
-      if(!scan.isConnected||!dialog.open)return;
-      const draft=await describeMeal(photo);
-      if(!scan.isConnected||!dialog.open)return;
-      if(fields.description.value!==before){
-        scanStatus.textContent='Your description changed while scanning. Scan again to replace it.';
-        return;
-      }
-      fields.description.value=draft;
-      scanStatus.textContent='Draft added. Review it before publishing.';
-    }catch(error){
-      if(scan.isConnected)scanStatus.textContent=error.message==='Take a meal photo before scanning.'?error.message:
-        'AI scanning could not finish on this device. You can enter a description.';
-    }finally{scan.disabled=false;}
-  };
   const estimate=$('listingImpactEstimate');
   const updateEstimate=()=>{
     const food={title:fields.title.value,category:fields.category.value,servings:fields.servings.value,unit:fields.unit.value};

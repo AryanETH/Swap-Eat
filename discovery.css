@@ -380,17 +380,52 @@
 img.image-loading{color:transparent}
 .welcome-photo>.welcome-image.image-loading{background-position:0 0}
 .swipe-action-icon{width:clamp(42px,14vw,64px);height:39px;border-radius:13px}
-.swipe-saved{max-width:480px;margin:18px auto 0}
-.swipe-saved .section-head{margin:0 0 8px}
-.swipe-saved h2{margin:0;font-size:1.15rem}
-.impact-live{width:100%;margin:0 0 14px;padding:10px 13px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;border:1px solid var(--stroke);border-radius:14px;background:var(--sage-tint);color:var(--dark);text-align:left}
-.impact-live small{display:block;color:var(--muted);margin-top:2px}
-.impact-live>strong{font-size:clamp(.9rem,3.8vw,1.15rem);text-align:right}
 .handoff-qr{text-align:center}
 .handoff-qr canvas{width:min(100%,210px);height:auto;image-rendering:pixelated;border-radius:10px;background:var(--paper)}
 .handoff-qr-video{width:100%;max-height:250px;object-fit:cover;border-radius:12px;background:var(--dark)}
 .meal-description{white-space:pre-wrap;overflow-wrap:anywhere}
-#mealScanStatus:empty,#pickupScanStatus:empty,#listingImpactEstimate:empty,#handoffQRStatus:empty{display:none}
+#pickupScanStatus:empty,#listingImpactEstimate:empty,#handoffQRStatus:empty{display:none}
 @media(prefers-reduced-motion:reduce){
   .page-skeleton>span,.page-skeleton>div,img.image-loading,.welcome-image.image-loading,.swipe-photo.thumbnail-loading{animation:none}
 }
+
+
+.swipe-finished {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: clamp(28px, 6svh, 56px);
+  min-height: clamp(360px, 65svh, 620px);
+  padding: 36px 12px 22px;
+  background: transparent;
+  border: 0;
+}
+.empty-deck-art {
+  position: relative;
+  width: clamp(122px, 46vw, 208px);
+  aspect-ratio: 2 / 3;
+  margin-inline: auto;
+  isolation: isolate;
+}
+.empty-deck-art span {
+  position: absolute;
+  inset: 0;
+  border-radius: 13% / 9%;
+  background: #abcbbf;
+  transform: translate(5%, -3%);
+}
+.empty-deck-art span:nth-child(2) {
+  background: #b3d2c7;
+  transform: translate(-5%, 0) rotate(-4deg);
+}
+.empty-deck-art span:nth-child(3) {
+  background: var(--sea-glass);
+  transform: translate(5%, 3%) rotate(5deg);
+}
+.swipe-finished h2 {
+  margin: 0;
+  font: 800 clamp(1.45rem, 5.5vw, 2.35rem) / 1.22 Manrope, system-ui, sans-serif;
+  letter-spacing: -.035em;
+  color: var(--ink);
+}
+.swipe-finished .secondary { margin-top: -24px; }
