@@ -40,7 +40,7 @@ function demoSave(){
   try { localStorage.setItem('swap-eat-demo-v1', JSON.stringify(cache)); } catch {}
   emit();
 }
-let listener, report, authListener, auth, db, A, F, stopRequests = [];
+let listener, report, authListener, verificationListener, auth, db, A, F, stopRequests = [];
 let currentUser = isDemo ? {uid:'demo', email:'Preview account'} : null;
 let activeRequests = {sent:[],received:[]};
 let liveListings = [];
@@ -49,8 +49,8 @@ const list = (name) => F.collection(db,name);
 const ref = (name,id) => F.doc(db,name,id);
 function liveEmit(){ listener?.(liveListings, [...activeRequests.sent,...activeRequests.received]); }
 
-export function start(onData,onUser,onError){
-  listener=onData; report=onError; authListener=onUser;
+export function start(onData,onUser,onError,onVerified){
+  listener=onData; report=onError; authListener=onUser; verificationListener=onVerified;
   if(isDemo){ emit(); authListener(currentUser); return; }
   initialization = connect();
   initialization.catch(report);
@@ -69,6 +69,8 @@ async function connect(){
     liveListings=snap.docs.map(d=>({...d.data(),id:d.id}));
     liveEmit();
   },report);
+  F.onSnapshot(F.query(list('providerReviews'),F.where('status','==','approved')),
+    snapshot=>verificationListener?.(new Set(snapshot.docs.map(doc=>doc.id))),report);
   A.onAuthStateChanged(auth, user=>{
     stopRequests.forEach(stop=>stop());
     stopRequests=[];
@@ -119,11 +121,46 @@ export async function registerProvider(profile, documents) {
   const account=ref('profiles',currentUser.uid);
   const batch=F.writeBatch(db);
   batch.set(account,{...profile,phone,registered:true},{merge:true});
-  batch.set(F.doc(account,'registration','private'),documents);
+  batch.set(F.doc(account,'registration','private'),{...documents,submittedAt:F.serverTimestamp()});
+  if(documents.kind==='business')
+    batch.set(ref('providerReviews',currentUser.uid),{status:'pending',updatedAt:F.serverTimestamp()});
   await batch.commit();
   await A.updateProfile(auth.currentUser,{displayName:profile.name});
 }
 
+export function watchProviderAccess(uid,onOwn,onAdmin,onError) {
+  if(isDemo)return ()=>{};
+  const callbacks=[
+    F.onSnapshot(ref('providerReviews',uid),snapshot=>onOwn(snapshot.exists()?snapshot.data():null),onError),
+    F.onSnapshot(ref('adminUsers',uid),snapshot=>onAdmin(snapshot.data()?.role==='business-review'),onError),
+  ];
+  return ()=>callbacks.forEach(close=>close());
+}
+export async function readBusinessRegistrations(){
+  const query=F.query(list('profiles'),F.where('provider','in',['Restaurant','Store']),F.limit(50));
+  const users=await F.getDocs(query);
+  return Promise.all(users.docs.map(async profile=>{
+    const [documents,decision]=await Promise.all([
+      F.getDoc(F.doc(profile.ref,'registration','private')).catch(error=>{if(error.code!=='permission-denied')throw error;}),
+      F.getDoc(ref('providerReviews',profile.id)),
+    ]);
+    return {id:profile.id,profile:profile.data(),documents:documents?.data(),decision:decision.data()};
+  }));
+}
+export async function decideBusiness(uid,status,submission){
+  if(!['approved','rejected'].includes(status))throw new Error('Choose a review decision.');
+  await F.setDoc(ref('providerReviews',uid),{status,updatedAt:F.serverTimestamp(),submission});
+}
+export async function submitListingReview(item,stars,feedback){
+  if(!Number.isInteger(stars)||stars<1||stars>5||feedback.length>350)throw new Error('Enter a rating from one to five.');
+  const reviewRef=F.doc(ref('listings',item.listing),'reviews',item.id);
+  return F.setDoc(reviewRef,{stars,feedback,createdAt:F.serverTimestamp()});
+}
+export async function readListingReviews(id){
+  if(isDemo)return [];
+  const query=F.query(F.collection(ref('listings',id),'reviews'),F.orderBy('createdAt','desc'),F.limit(20));
+  return (await F.getDocs(query)).docs.map(doc=>doc.data());
+}
 export async function logout(){ await initialization; return A.signOut(auth); }
 export function signedInUser(){ return auth?.currentUser; }
 export async function publish(values){
@@ -265,13 +302,13 @@ export function expireListings(items){
   }
 }
 
-export function watchPickupMessages(item, onData, onError) {
+export function watchPickupMessages(item, onData, onError, count=50) {
   if (isDemo) {
-    onData((cache.messages?.[item.id] || []).slice(-50));
+    onData((cache.messages?.[item.id] || []).slice(-count));
     return () => {};
   }
   const messages = F.collection(ref('requests',item.id),'messages');
-  const query = F.query(messages,F.orderBy('sentAt','desc'),F.limit(50));
+  const query = F.query(messages,F.orderBy('sentAt','desc'),F.limit(count));
   return F.onSnapshot(query,snapshot => onData(snapshot.docs.map(doc => doc.data()).reverse()),onError);
 }
 

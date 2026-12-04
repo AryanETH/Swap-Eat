@@ -2,6 +2,57 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() &&
+        get(/databases/$(database)/documents/adminUsers/$(request.auth.uid)).data.role == 'business-review';
+    }
+    match /adminUsers/{uid} {
+      allow get: if signedIn() && uid == request.auth.uid;
+    }
+    function reviewPath(uid) {
+      return /databases/$(database)/documents/providerReviews/$(uid);
+    }
+    function registrationDoc(uid) {
+      return /databases/$(database)/documents/profiles/$(uid)/registration/private;
+    }
+    function isBusiness(provider) {
+      return provider in ['Restaurant','Store'];
+    }
+    function goodAddress(address) {
+      return address is map && address.keys().hasOnly(['label','point']) &&
+        address.label is string && address.label.size() > 0 && address.label.size() <= 180 &&
+        address.point is map && address.point.keys().hasOnly(['lat','lng']) &&
+        address.point.lat is number && address.point.lat >= -90 && address.point.lat <= 90 &&
+        address.point.lng is number && address.point.lng >= -180 && address.point.lng <= 180;
+    }
+    function canList(d) {
+      let profile = get(/databases/$(database)/documents/profiles/$(d.owner)).data;
+      return profile.registered == true && goodAddress(profile.address) &&
+        d.provider == profile.provider && d.providerName == profile.providerName &&
+        (d.provider == 'Community' ||
+          (isBusiness(d.provider) && get(reviewPath(d.owner)).data.status == 'approved'));
+    }
+    match /providerReviews/{uid} {
+      function canSubmit() {
+        let next = request.resource.data;
+        return signedIn() && request.auth.uid == uid &&
+          next.keys().hasOnly(['status','updatedAt']) && next.status == 'pending' &&
+          next.updatedAt == request.time &&
+          getAfter(registrationDoc(uid)).data.kind == 'business' &&
+          getAfter(registrationDoc(uid)).data.submittedAt == request.time;
+      }
+      function canDecide() {
+        let next = request.resource.data;
+        let document = get(registrationDoc(uid)).data;
+        return isAdmin() && next.keys().hasOnly(['status','updatedAt','submission']) &&
+          next.status in ['approved','rejected'] && next.updatedAt == request.time &&
+          document.kind == 'business' && next.submission == document.get('submittedAt',null);
+      }
+      allow get: if (signedIn() && request.auth.uid == uid) || isAdmin() || resource.data.status == 'approved';
+      allow list: if resource.data.status == 'approved';
+      allow create: if canSubmit() || canDecide();
+      allow update: if (resource.data.status != 'approved' && canSubmit()) || canDecide();
+    }
     function listingPath(id) {
       return /databases/$(database)/documents/listings/$(id);
     }
@@ -69,6 +120,7 @@ service cloud.firestore {
         d.createdAt is int && d.owner == request.auth.uid && active(d);
     }
     match /profiles/{uid} {
+      allow get, list: if isAdmin() && isBusiness(resource.data.provider);
       function registrationPath() {
         return /databases/$(database)/documents/profiles/$(uid)/registration/private;
       }
@@ -79,22 +131,31 @@ service cloud.firestore {
         }
         function validRegistration(d) {
           let profile = getAfter(/databases/$(database)/documents/profiles/$(uid)).data;
-          return d.keys().hasOnly(['photo','kind','fssai','licence','supporting']) &&
-            image(d.photo) && profile.registered == true &&
+          return d.keys().hasOnly(['photo','kind','fssai','licence','supporting','submittedAt']) &&
+            image(d.photo) && d.submittedAt == request.time && profile.registered == true &&
+            goodAddress(profile.address) &&
             (d.kind == 'household' && profile.provider == 'Community' &&
               !('fssai' in d) && !('licence' in d) && !('supporting' in d) ||
              d.kind == 'business' && profile.provider in ['Restaurant','Store'] &&
               d.fssai is string && d.fssai.matches('^[0-9]{14}$') && image(d.licence) &&
-              (!('supporting' in d) || image(d.supporting)));
+              (!('supporting' in d) || image(d.supporting)) &&
+              getAfter(reviewPath(uid)).data.status == 'pending' &&
+              getAfter(reviewPath(uid)).data.updatedAt == request.time);
         }
-        allow get: if entry == 'private' && signedIn() && request.auth.uid == uid;
+        allow get: if entry == 'private' &&
+          ((signedIn() && request.auth.uid == uid) || (isAdmin() && resource.data.kind == 'business'));
         allow create, update: if entry == 'private' && signedIn() && request.auth.uid == uid &&
           validRegistration(request.resource.data);
       }
       allow read, write: if signedIn() && request.auth.uid == uid &&
-        (request.method == 'get' || (request.resource.data.keys().hasOnly(['name','phone','provider','providerName','showPublicPhone','registered']) &&
+        (request.method == 'get' || (request.resource.data.keys().hasOnly(['name','phone','provider','providerName','showPublicPhone','registered','address']) &&
+          (!('address' in request.resource.data) || goodAddress(request.resource.data.address)) &&
+          (request.method == 'create' || !('registered' in resource.data) || resource.data.registered != true ||
+            (request.resource.data.registered == true && request.resource.data.provider == resource.data.provider &&
+              (request.resource.data.providerName == resource.data.providerName ||
+                !isBusiness(resource.data.provider) || get(reviewPath(uid)).data.status == 'rejected'))) &&
           (!('registered' in request.resource.data) ||
-            (request.resource.data.registered == true &&
+            (request.resource.data.registered == true && goodAddress(request.resource.data.address) &&
               existsAfter(registrationPath()) &&
               getAfter(registrationPath()).data.kind ==
                 (request.resource.data.provider == 'Community' ? 'household' : 'business'))) &&
@@ -106,6 +167,20 @@ service cloud.firestore {
           request.resource.data.phone is string && request.resource.data.phone.size() >= 7 && request.resource.data.phone.size() <= 20));
     }
     match /listings/{listingId} {
+      match /reviews/{pickupId} {
+        function eligibleReview(review) {
+          let pickup = get(requestPath(pickupId)).data;
+          let listing = get(listingPath(listingId)).data;
+          return pickup.buyer == request.auth.uid && pickup.listing == listingId &&
+            pickup.status == 'collected' && listing.mode in ['Swap','Deal'] &&
+            review.keys().hasOnly(['stars','feedback','createdAt']) &&
+            review.stars is int && review.stars >= 1 && review.stars <= 5 &&
+            review.feedback is string && review.feedback.size() <= 350 && review.createdAt == request.time;
+        }
+        allow get: if true;
+        allow list: if request.query.limit <= 20;
+        allow create: if signedIn() && eligibleReview(request.resource.data);
+      }
       function photoOk(photo) {
         return photo is string && photo.size() <= 120000 && photo.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+');
       }
@@ -124,11 +199,11 @@ service cloud.firestore {
           (request.resource.data.photos.size() < 3 || photoOk(request.resource.data.photos[2]));
       }
       allow read: if true;
-      allow create: if signedIn() && validListing(request.resource.data) &&
+      allow create: if signedIn() && validListing(request.resource.data) && canList(request.resource.data) &&
         (request.resource.data.photoCount == 0 ||
           existsAfter(/databases/$(database)/documents/listings/$(listingId)/media/photos));
       allow update: if signedIn() && resource.data.owner == request.auth.uid &&
-        active(resource.data) && validListing(request.resource.data) &&
+        active(resource.data) && validListing(request.resource.data) && canList(request.resource.data) &&
         request.resource.data.createdAt == resource.data.createdAt &&
         (request.resource.data.photoCount == resource.data.photoCount ||
           (request.resource.data.photoCount > 0 &&
