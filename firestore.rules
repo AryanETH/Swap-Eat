@@ -45,7 +45,7 @@ service cloud.firestore {
     }
     function validListing(d) {
       return d.keys().hasOnly(['title','category','mode','provider','area','servings',
-          'price','pickup','pickupAt','ingredients','owner','status','createdAt','providerName','location','photoCount','unit','diet','publicPhone','updatedAt']) &&
+          'price','pickup','pickupAt','ingredients','owner','status','createdAt','providerName','location','photoCount','unit','diet','publicPhone','updatedAt','cookedAt']) &&
         d.title is string && d.title.size() > 0 && d.title.size() <= 70 &&
         d.category in ['Meals','Bakery','Produce'] &&
         d.mode in ['Share','Swap','Deal'] &&
@@ -62,6 +62,8 @@ service cloud.firestore {
         d.location.lng is number && d.location.lng >= -180 && d.location.lng <= 180 &&
         d.photoCount is int && d.photoCount >= 0 && d.photoCount <= 3 &&
         d.pickup is string && d.pickup.size() == 24 && d.pickupAt is int &&
+        (!('cookedAt' in d) || (d.cookedAt is int && d.cookedAt > 0 &&
+          d.cookedAt <= request.time.toMillis() && d.cookedAt < d.pickupAt)) &&
         d.ingredients is string && d.ingredients.size() <= 400 &&
         (!('updatedAt' in d) || d.updatedAt is int) &&
         d.createdAt is int && d.owner == request.auth.uid && active(d);

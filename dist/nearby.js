@@ -57,6 +57,17 @@ export function localDateTime(time) {
   const value=new Date(time);
   return new Date(value.getTime()-value.getTimezoneOffset()*60000).toISOString().slice(0,16);
 }
+export function expiryCountdown(deadline, now=Date.now()) {
+  if (!Number.isFinite(deadline)) return 'Expiry unavailable';
+  const remaining=Math.ceil((deadline-now)/1000);
+  if (remaining<=0) return 'Expired';
+  const hours=Math.floor(remaining/3600);
+  const minutes=Math.floor(remaining/60)%60;
+  const seconds=remaining%60;
+  const pad=value=>String(value).padStart(2,'0');
+  return 'T−'+pad(hours)+':'+pad(minutes)+':'+pad(seconds);
+}
+
 export function defaultPickupDeadline(now=Date.now()) {
   return localDateTime(now+2*60*60*1000);
 }

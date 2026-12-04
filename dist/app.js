@@ -1,7 +1,7 @@
 import * as data from './data.js?v=handoff-1';
 import {impactSource,landfillImpactMg,listedFoodGrams} from './impact.js?v=impact-1';
-import {createMap,distance,encodePhotos,inPickupRange,validPoint,pickupRadiusKm,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl} from './nearby.js?v=pickup-map-1';
-import {createDiscovery} from './discovery.js?v=handoff-1';
+import {createMap,distance,encodePhotos,inPickupRange,validPoint,pickupRadiusKm,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=cooked-time-1';
+import {createDiscovery} from './discovery.js?v=cooked-time-1';
 
 const paths={
   swap:'M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4',
@@ -323,7 +323,31 @@ async function shareListing(item){
   }
 }
 function listingExpiry(item){
-  return '<span class="listing-expiry">'+icon('time')+' Expires '+escape(shortTime(item.pickup))+'</span>';
+  if (item.status==='expired') return '<span class="listing-expiry">'+icon('time')+' Expired</span>';
+  if (item.status==='removed') return '';
+  const deadline=Number.isFinite(item.pickupAt)?item.pickupAt:Date.parse(item.pickup);
+  if (!Number.isFinite(deadline)) return '';
+  return '<span class="listing-expiry" title="Expires '+escape(shortTime(deadline))+'">'+icon('time')+
+    '<span class="expiry-countdown" data-expiry-at="'+deadline+'">'+
+    escape(expiryLabel(deadline))+'</span></span>';
+}
+function cookedTime(item){
+  if (!Number.isFinite(item.cookedAt) || item.cookedAt<=0) return '';
+  const time=new Date(item.cookedAt);
+  if (!Number.isFinite(time.getTime())) return '';
+  return '<span class="listing-cooked">'+icon('food')+' <time datetime="'+time.toISOString()+'">Cooked '+
+    escape(shortTime(time))+'</time></span>';
+}
+function expiryLabel(deadline,now=Date.now()){
+  const remaining=expiryCountdown(deadline,now);
+  return remaining==='Expired'?remaining:'Expiry '+remaining;
+}
+function tickExpiryCountdowns(){
+  const now=Date.now();
+  for (const clock of document.querySelectorAll('[data-expiry-at]')) {
+    const label=expiryLabel(Number(clock.dataset.expiryAt),now);
+    if (clock.textContent!==label) clock.textContent=label;
+  }
 }
 const find=(id)=>listings.find(l=>l.id===id);
 const available=(item)=>item?.status==='available' && Date.parse(item.pickup)>Date.now();
@@ -338,7 +362,7 @@ const matchQueue = [];
 let stopChat;
 let chatRequestId;
 const discovery = createDiscovery({
-  escape, icon, getPhotos:data.getPhotos, available, dietBadge, mapDirections, listingExpiry, publicContact, shareListingButton,
+  escape, icon, getPhotos:data.getPhotos, available, dietBadge, mapDirections, listingExpiry, cookedTime, publicContact, shareListingButton,
   onChange(message) {
     if (browseView()) results();
     if (view === 'saved') renderSaved();
@@ -504,7 +528,7 @@ function pickupCard(item,explore) {
       '<div class="card-body"><h3>'+escape(item.title)+'</h3><span class="line">'+icon('pin')+
       escape(item.area)+' · '+escape(item.providerName||item.provider)+' · '+km+'</span><div class="card-bottom">'+
       '<span class="price">'+(item.status==='reserved'?'Already requested':money(item))+'</span></div>'+
-      '<div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+'</div></div></button>'+
+      '<div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+cookedTime(item)+'</div></div></button>'+
       mapDirections(item,'card-directions')+publicContact(item,'card-contact')+shareListingButton(item,'card-contact')+'</article>';
   }
   const status=item.status==='reserved'?'Already requested':money(item);
@@ -512,7 +536,7 @@ function pickupCard(item,explore) {
     '<span class="card-body">'+dietBadge(item.diet)+'<strong class="dashboard-card-title">'+escape(item.title)+'</strong>'+
     '<span class="dashboard-card-place"><span>'+escape(item.providerName||item.provider)+' · '+escape(item.area)+'</span><strong>'+km+'</strong></span>'+
     '<span class="dashboard-card-meta"><strong class="pickup-offer">'+escape(status)+'</strong></span>'+
-    listingExpiry(item)+'</span></button>'+mapDirections(item,'card-directions')+publicContact(item,'card-contact')+shareListingButton(item,'card-contact')+'</article>';
+    listingExpiry(item)+cookedTime(item)+'</span></button>'+mapDirections(item,'card-directions')+publicContact(item,'card-contact')+shareListingButton(item,'card-contact')+'</article>';
 }
 function renderPickupGrid(output,items){
   const explore=view==='dashboard';
@@ -634,7 +658,8 @@ function myListings(){
     const actions=expiredListing(item)?'<button class="primary" data-repost="'+id+'">Repost</button>':
       available(item)?'<button class="secondary" data-edit="'+id+'">Edit</button><button class="danger" data-withdraw="'+id+'">Withdraw</button>':'';
     return '<div class="row"><div><strong>'+escape(item.title)+'</strong><p class="muted">'+escape(item.area)+' · '+
-      (expiredListing(item)?'Expired':labels[item.status])+'</p></div><div class="actions"><button class="secondary" data-item="'+id+'">View</button>'+actions+'</div></div>';
+      (expiredListing(item)?'Expired':labels[item.status])+'</p><div class="listing-status-strip">'+
+      cookedTime(item)+listingExpiry(item)+'</div></div><div class="actions"><button class="secondary" data-item="'+id+'">View</button>'+actions+'</div></div>';
   });
   $('main').innerHTML=rowTitle('My listings','<button class="primary" data-action="post">+ List food</button>')+
     (!user?noAccount():rows.length?rows.join(''):'<div class="empty">Your published listings will appear here.</div>');
@@ -1083,6 +1108,9 @@ function post(source=null,operation='new'){
   '<div class="pair"><label><span class="field-label">'+icon('plate')+' Food type</span><select name="diet" required><option value="">Select Veg or Non-veg</option>'+options(diets)+'</select></label>'+
     '<label><span class="field-label">'+icon('store')+' Provider type</span><select name="provider">'+options(providers,profile.provider)+'</select></label></div>'+
   '<div class="pair"><label>Quantity<input type="number" name="servings" required min="0.01" max="10000" step="0.01" value="1"></label><label>Unit<select name="unit"><option>servings</option><option>pieces</option><option>kg</option><option>g</option><option>litres</option><option>ml</option></select></label><label>Price in ₹<input type="number" inputmode="decimal" name="price" min="0" max="10000" step="0.01" value="0"></label></div>'+
+  '<label><span class="field-label">'+icon('food')+' Cooked at</span><input type="datetime-local" name="cookedAt" max="'+
+    localDateTime(Date.now())+'" '+(!editing||source?.cookedAt?'required':'')+'>'+
+    '<small class="muted">Enter the actual date and time the food was cooked or prepared.</small></label>'+
   '<label><span class="field-label">'+icon('time')+' Listing expiry</span><input type="datetime-local" name="pickup" required value="'+defaultPickupDeadline()+'">'+
     '<small class="muted">Defaults to two hours from now. You can change the pickup deadline.</small></label>'+
   '<label><span class="field-label">'+icon('camera')+' Photos (up to 3)</span><input id="photos" type="file" accept="image/*" multiple></label><div id="photoList" class="muted" aria-live="polite"></div>'+
@@ -1099,6 +1127,11 @@ function post(source=null,operation='new'){
     if(!values.area.trim()) throw new Error('Enter the public pickup address.');
     if(!diets.includes(values.diet))throw new Error('Choose Veg or Non-veg.');
     if(!Number.isFinite(pickup.getTime())||pickup.getTime()<=Date.now()) throw new Error('Choose a future pickup deadline.');
+    const {cookedAt:cookedInput,...listingValues}=values;
+    const cookedAt=cookedInput?new Date(cookedInput).getTime():null;
+    if ((!editing||source?.cookedAt) && cookedAt===null) throw new Error('Enter the date and time the food was cooked.');
+    if (cookedAt!==null && (!Number.isFinite(cookedAt)||cookedAt<=0||cookedAt>Date.now()||cookedAt>=pickup.getTime()))
+      throw new Error('Choose a cooked time in the past and before the listing expiry.');
     const pickupPoint=pickupPin;
     if(!pickupPoint)throw new Error('Select a public pickup point on the map.');
     const price=Number(values.price||0);
@@ -1109,7 +1142,7 @@ function post(source=null,operation='new'){
     const publicPhone=/^\+?[0-9]{7,15}$/.test(normalizedPhone)?normalizedPhone:'';
     const files=$('photos').files;
     const photos=files.length?await encodePhotos(files):undefined;
-    const entry={...values,...(publicPhone?{publicPhone}:{}),mode,location:pickupPoint,area:values.area.trim(),
+    const entry={...listingValues,...(cookedAt===null?{}:{cookedAt}),...(publicPhone?{publicPhone}:{}),mode,location:pickupPoint,area:values.area.trim(),
       providerName:source?.providerName||profile.providerName,title:values.title.trim(),ingredients:values.ingredients.trim(),
       servings:Number(values.servings),price,pickup:pickup.toISOString(),pickupAt:pickup.getTime()};
     if (editing) await data.updateListing(source.id,entry,photos);
@@ -1119,11 +1152,13 @@ function post(source=null,operation='new'){
   });
   const listingForm=$('modal').querySelector('form');
   const fields=listingForm.elements;
+  fields.cookedAt.addEventListener('focus',()=>{fields.cookedAt.max=localDateTime(Date.now());});
   if (source) {
     for (const key of ['title','category','mode','diet','provider','servings','unit','price','area','ingredients']) {
       if (source[key]!=null) fields[key].value=source[key];
     }
     if (editing) fields.pickup.value=localDateTime(Date.parse(source.pickup));
+    if (Number.isFinite(source.cookedAt) && source.cookedAt>0) fields.cookedAt.value=localDateTime(source.cookedAt);
     if (source.photoCount||source.photos?.length) $('photoList').textContent='Existing photos will be reused unless you choose new ones.';
   }
   const syncPrice=()=>{
@@ -1169,7 +1204,7 @@ function details(item){
   const call=available(item)&&nearbyListing(item)&&item.owner!==user?.uid
     ? requested?'<span class="badge">Request sent</span>':'<button class="primary" data-request="'+escape(item.id)+'">'+(item.mode==='Swap'?'Offer a swap':'Request food')+'</button>'
     : '<span class="badge">'+(available(item)&&item.owner===user?.uid?'Your listing':available(item)?'Outside your 3 km pickup area':'Unavailable')+'</span>';
-  modal(item.title,media(item,'modal-photo')+'<div id="listingPhotos" class="photo-gallery"></div><div class="stack"><div class="line">'+icon('pin')+escape(item.area)+' · '+escape(item.providerName||item.provider)+(item.providerName?' · '+escape(item.provider):'')+'</div><div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+'</div><div class="line">'+icon('food')+item.servings+' '+escape(item.unit||'servings')+' · '+money(item)+'</div><div><strong>Ingredients and allergens</strong><p class="detail">'+escape(item.ingredients)+'</p></div><div class="actions">'+call+mapDirections(item,'secondary')+publicContact(item,'secondary')+shareListingButton(item)+'</div></div>');
+  modal(item.title,media(item,'modal-photo')+'<div id="listingPhotos" class="photo-gallery"></div><div class="stack"><div class="line">'+icon('pin')+escape(item.area)+' · '+escape(item.providerName||item.provider)+(item.providerName?' · '+escape(item.provider):'')+'</div><div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+cookedTime(item)+'</div><div class="line">'+icon('food')+item.servings+' '+escape(item.unit||'servings')+' · '+money(item)+'</div><div><strong>Ingredients and allergens</strong><p class="detail">'+escape(item.ingredients)+'</p></div><div class="actions">'+call+mapDirections(item,'secondary')+publicContact(item,'secondary')+shareListingButton(item)+'</div></div>');
   const gallery=$('listingPhotos');
   data.getPhotos(item).then(photos=>{
     if(!gallery.isConnected)return;
@@ -1344,4 +1379,5 @@ data.start((l,r)=>{
   });
   render();
 },err=>toast(fail(err)));
+setInterval(tickExpiryCountdowns,1000);
 setInterval(()=>{data.expireListings(listings);if(!dialog.open)render();},15000);
