@@ -79,23 +79,3 @@ export function directionsUrl(point) {
   url.searchParams.set('destination',point.lat+','+point.lng);
   return url.href;
 }
-
-export async function lookupDeviceAddress(point) {
-  if (!validPoint(point)) return '';
-  const url=new URL('https://api.bigdatacloud.net/data/reverse-geocode-client');
-  url.searchParams.set('latitude',point.lat);
-  url.searchParams.set('longitude',point.lng);
-  url.searchParams.set('localityLanguage','en');
-  const controller=new AbortController();
-  const timeout=setTimeout(()=>controller.abort(),6500);
-  try {
-    const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:controller.signal});
-    if (!response.ok) throw new Error('Address lookup is unavailable.');
-    const data=await response.json();
-    const parts=[data.locality,data.city,data.postcode]
-      .filter(value=>typeof value==='string'&&value.trim()).map(value=>value.trim());
-    return [...new Set(parts)].join(', ').slice(0,90);
-  } finally {
-    clearTimeout(timeout);
-  }
-}
