@@ -1,0 +1,281 @@
+const KEY = 'swap-eat-discovery-v1';
+const photoPattern = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+const currency = new Intl.NumberFormat('en-IN', {style:'currency', currency:'INR', maximumFractionDigits:2});
+const photosById = new Map();
+
+function restore() {
+  try {
+    const value = JSON.parse(localStorage.getItem(KEY));
+    return {
+      saved: new Set(Array.isArray(value?.saved) ? value.saved : []),
+      basket: new Set(Array.isArray(value?.basket) ? value.basket : [])
+    };
+  } catch {
+    return {saved: new Set(), basket: new Set()};
+  }
+}
+
+export function createDiscovery({escape, icon, getPhotos, onChange, available, dietBadge, mapDirections, listingExpiry}) {
+  const {saved, basket} = restore();
+  const passed = new Set();
+  const history = [];
+  let photoIndex = 0;
+  let presentation = '';
+  let activeCard = null;
+
+  function persist() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({saved:[...saved], basket:[...basket]}));
+    } catch {}
+  }
+
+  function decide(item, action) {
+    history.push({id:item.id, saved:saved.has(item.id), basket:basket.has(item.id)});
+    passed.add(item.id);
+    if (action === 'save') saved.add(item.id);
+    if (action === 'basket') basket.add(item.id);
+    photoIndex = 0;
+    persist();
+    onChange(action === 'save' ? 'Saved for later.' : action === 'basket' ? 'Added to your pickup basket.' : '');
+  }
+
+  function rewind() {
+    const previous = history.pop();
+    if (!previous) return;
+    passed.delete(previous.id);
+    if (!previous.saved) saved.delete(previous.id);
+    if (!previous.basket) basket.delete(previous.id);
+    persist();
+    photoIndex = 0;
+    onChange('Previous listing restored.');
+  }
+
+  function clearRequested(id) {
+    if (basket.delete(id)) persist();
+  }
+
+  function price(item) {
+    return item.mode === 'Deal' ? currency.format(item.price) : item.mode === 'Swap' ? 'Swap' : 'Free';
+  }
+
+  function deck(root, items, user, requests, distanceLabel) {
+    const candidates = items.filter(item => available(item) && item.owner !== user?.uid &&
+      !requests.some(request => request.listing === item.id && request.buyer === user?.uid));
+    const pending = candidates.filter(item => !passed.has(item.id));
+    const item = pending[0];
+    const signature = JSON.stringify([pending.length, candidates.length, history.length, item, item && distanceLabel(item)]);
+    if (activeCard === root && signature === presentation && root.querySelector('.swipe-shell, .swipe-empty')) return;
+    if (activeCard !== root || root.dataset.listing !== item?.id) photoIndex = 0;
+    activeCard = root;
+    presentation = signature;
+    root.dataset.listing = item?.id || '';
+    if (!item) {
+      root.innerHTML = `<div class="swipe-empty"><h2>${candidates.length ? 'You’re caught up' : 'No food matches these filters'}</h2>
+        <p>${candidates.length ? 'Look through these listings again or open your saved food.' : 'Try another area, search or category.'}</p>
+        <div class="actions">${candidates.length ? '<button class="primary" data-swipe="restart">Review again</button>' : ''}
+        ${history.length ? '<button class="secondary" data-swipe="rewind">Undo last swipe</button>' : ''}
+        <button class="secondary" data-route="saved">Saved food</button></div></div>`;
+      root.onclick = event => {
+        const action = event.target.closest('[data-swipe]')?.dataset.swipe;
+        if (action === 'restart') {
+          passed.clear();
+          history.length = 0;
+          onChange();
+        }
+        if (action === 'rewind') rewind();
+      };
+      return;
+    }
+
+    const id = escape(item.id);
+    const place = [item.providerName || item.provider, item.area, distanceLabel(item)].filter(Boolean).map(escape).join(' · ');
+    root.innerHTML = `<div class="swipe-shell">
+      <p class="swipe-count" aria-live="polite">${pending.length} ${pending.length === 1 ? 'listing' : 'listings'} to explore</p>
+      <article class="swipe-card" tabindex="0" aria-labelledby="swipe-title" aria-describedby="swipe-hint">
+        <div class="swipe-photo">${icon('food')}</div><div class="swipe-progress"></div>
+        <button class="swipe-photo-key prev" data-swipe="photo-prev" aria-label="Previous photo">‹</button>
+        <button class="swipe-photo-key next" data-swipe="photo-next" aria-label="Next photo">›</button>
+        <span class="swipe-stamp" aria-hidden="true"></span>
+        <div class="swipe-caption">
+          <div class="swipe-tags"><span class="swipe-tag">${escape(item.category)} · ${escape(price(item))}</span>${dietBadge(item.diet)}</div>
+          <h2 id="swipe-title">${escape(item.title)}</h2>
+          <p>${place}</p><p>${listingExpiry(item)} · ${escape(item.servings)} ${escape(item.unit || 'servings')}</p>
+          <div class="swipe-links"><button class="swipe-details" data-item="${id}">Food details ${icon('arrow')}</button>
+          ${mapDirections(item,'swipe-details')}</div>
+        </div>
+      </article>
+      <div class="swipe-dock" aria-label="Listing actions">
+        <button class="secondary" data-swipe="rewind" ${history.length ? '' : 'disabled'}><span aria-hidden="true">↶</span>Undo</button>
+        <button class="secondary" data-swipe="skip"><span aria-hidden="true">×</span>Pass</button>
+        <button class="secondary" data-swipe="save"><span aria-hidden="true">♡</span>Save</button>
+        <button class="primary" data-swipe="basket">${icon('bag')}Basket</button>
+      </div>
+      <p id="swipe-hint">Swipe left to pass, right to save, or up to add to your pickup basket.</p>
+    </div>`;
+
+    const card = root.querySelector('.swipe-card');
+    const stamp = card.querySelector('.swipe-stamp');
+    const imageWell = card.querySelector('.swipe-photo');
+    let photos = /^[\d-]+[a-f\d-]*$/i.test(item.photo || '')
+      ? ['https://images.unsplash.com/photo-' + item.photo + '?auto=format&fit=crop&w=1000&q=85']
+      : [];
+
+    function showPhoto(step = 0) {
+      photoIndex = photos.length ? (photoIndex + step + photos.length) % photos.length : 0;
+      imageWell.querySelector('img')?.remove();
+      if (photos.length) {
+        const image = new Image();
+        image.alt = item.title + ' · photo ' + (photoIndex + 1) + ' of ' + photos.length;
+        image.draggable = false;
+        image.src = photos[photoIndex];
+        imageWell.append(image);
+      }
+      card.querySelector('.swipe-progress').innerHTML = photos.map((_, index) =>
+        '<span' + (index === photoIndex ? ' class="current"' : '') + '></span>').join('');
+      card.querySelectorAll('.swipe-photo-key').forEach(button => {button.hidden = photos.length < 2;});
+    }
+
+    showPhoto();
+    if (item.photoCount || item.photos?.length) {
+      const key = item.id + ':' + item.photoCount;
+      if (!photosById.has(key)) {
+        photosById.set(key, getPhotos(item).catch(() => {
+          photosById.delete(key);
+          return [];
+        }));
+      }
+      photosById.get(key).then(sources => {
+        if (!card.isConnected) return;
+        const uploaded = (Array.isArray(sources) ? sources : []).filter(source => photoPattern.test(source));
+        if (uploaded.length) {
+          photos = uploaded;
+          showPhoto();
+        }
+      });
+    }
+
+    let gesture;
+    let animating = false;
+    function finish(action, focusControl = false) {
+      if (animating) return;
+      animating = true;
+      const focused = document.activeElement;
+      const control = focused?.dataset?.swipe;
+      card.classList.remove('dragging');
+      card.classList.add('leaving');
+      card.style.transform = action === 'basket' ? 'translateY(-80%) scale(.92)' :
+        `translateX(${action === 'skip' ? '-125%' : '125%'}) rotate(${action === 'skip' ? -14 : 14}deg)`;
+      setTimeout(() => {
+        decide(item, action);
+        if (focusControl && root.isConnected) {
+          (root.querySelector(`[data-swipe="${control}"]`) || root.querySelector('.swipe-card, button'))?.focus({preventScroll:true});
+        }
+      }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180);
+    }
+
+    root.onclick = event => {
+      const action = event.target.closest('[data-swipe]')?.dataset.swipe;
+      if (!action || animating) return;
+      if (action === 'rewind') {
+        rewind();
+        (root.querySelector('[data-swipe="rewind"]:enabled') || root.querySelector('.swipe-card'))?.focus({preventScroll:true});
+      } else if (action === 'photo-prev' || action === 'photo-next') {
+        showPhoto(action === 'photo-next' ? 1 : -1);
+      } else {
+        finish(action, event.detail === 0);
+      }
+    };
+    card.onkeydown = event => {
+      if (event.target !== card || event.altKey || event.ctrlKey || event.metaKey) return;
+      const action = {ArrowLeft:'skip', ArrowRight:'save', ArrowUp:'basket'}[event.key];
+      if (!action) return;
+      event.preventDefault();
+      finish(action, true);
+    };
+    card.onpointerdown = event => {
+      if (event.button !== 0 || !event.isPrimary || animating || event.target.closest('button,a')) return;
+      gesture = {id:event.pointerId, x:event.clientX, y:event.clientY};
+      card.setPointerCapture(event.pointerId);
+    };
+    function classify(dx, dy) {
+      if (dy < -20 && -dy > Math.abs(dx) * 1.2) return 'basket';
+      return dx < 0 ? 'skip' : 'save';
+    }
+    card.onpointermove = event => {
+      if (gesture?.id !== event.pointerId) return;
+      const dx = event.clientX - gesture.x;
+      const dy = event.clientY - gesture.y;
+      const action = classify(dx, dy);
+      card.classList.add('dragging');
+      card.style.transform = `translate(${dx * .86}px,${Math.min(30, dy) * .7}px) rotate(${dx / 24}deg)`;
+      stamp.textContent = {skip:'Pass', save:'Save', basket:'Basket'}[action];
+      stamp.dataset.direction = action;
+      stamp.style.opacity = Math.min(1, Math.max(0, (Math.hypot(dx, dy) - 16) / 75));
+    };
+    function resetGesture() {
+      gesture = null;
+      card.classList.remove('dragging');
+      card.style.transform = '';
+      stamp.style.opacity = '0';
+    }
+    card.onpointerup = event => {
+      if (gesture?.id !== event.pointerId) return;
+      const dx = event.clientX - gesture.x;
+      const dy = event.clientY - gesture.y;
+      resetGesture();
+      const action = classify(dx, dy);
+      if (action === 'basket' ? dy < -80 : Math.abs(dx) > 80 && Math.abs(dx) > Math.abs(dy) * .65) finish(action);
+      else if (Math.hypot(dx, dy) <= 8 && photos.length > 1) {
+        const rect = card.getBoundingClientRect();
+        showPhoto(event.clientX < rect.left + rect.width / 2 ? -1 : 1);
+      }
+    };
+    card.onpointercancel = resetGesture;
+    card.onlostpointercapture = () => {if (gesture) resetGesture();};
+  }
+
+  function collection(root, items, user, requests, media, inRange) {
+    const ready = item => available(item) && inRange(item) && item.owner !== user?.uid &&
+      !requests.some(request => request.listing === item.id && request.buyer === user?.uid);
+    const listingById = new Map(items.map(item => [item.id, item]));
+    const activeBasket = [...basket].map(id => listingById.get(id)).filter(item => item && ready(item));
+    const total = activeBasket.filter(item => item.mode === 'Deal').reduce((sum, item) => sum + Number(item.price || 0), 0);
+
+    function rows(ids, isBasket) {
+      return [...ids].map(id => {
+        const item = listingById.get(id);
+        const canRequest = item && ready(item);
+        return `<article class="saved-row">
+          ${item ? media(item, 'saved-image') : '<div class="saved-image"></div>'}
+          <div class="saved-copy"><h3>${escape(item?.title || 'Listing unavailable')}</h3>
+          <p>${item ? escape(item.area + ' · ' + price(item)) : 'This listing is no longer in the feed.'}</p>
+          ${item ? '<div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+'</div>' : ''}
+          <div class="actions">${item ? `<button class="secondary" data-item="${escape(id)}">Details</button>` : ''}
+          ${canRequest ? isBasket ? `<button class="primary" data-request="${escape(id)}">Review pickup</button>`
+            : `<button class="primary" data-save-action="add" data-listing="${escape(id)}" ${basket.has(id) ? 'disabled' : ''}>${basket.has(id) ? 'In basket' : 'Add to basket'}</button>`
+            : '<span class="muted">'+(item && available(item) && !inRange(item) ? 'Outside your 3 km pickup area' : 'Unavailable to request')+'</span>'}
+          <button class="secondary" data-save-action="${isBasket ? 'remove-basket' : 'remove-saved'}" data-listing="${escape(id)}">Remove</button></div></div></article>`;
+      }).join('');
+    }
+
+    root.innerHTML = `<div class="saved-page">
+      <div class="section-head"><h1>Saved &amp; basket</h1><button class="secondary" data-route="dashboard">Discover food</button></div>
+      <div class="saved-columns"><section aria-labelledby="basket-title"><h2 id="basket-title">Pickup basket <small>${basket.size}</small></h2>
+      ${basket.size ? `<div class="basket-summary"><strong>Deal subtotal ${currency.format(total)}</strong><p>Review each pickup with its provider. Deal payment is arranged at pickup.</p></div>${rows(basket, true)}`
+        : '<div class="empty">Add a listing to review its pickup.</div>'}</section>
+      <section aria-labelledby="saved-title"><h2 id="saved-title">Saved food <small>${saved.size}</small></h2>
+      ${saved.size ? rows(saved, false) : '<div class="empty">Listings you save will appear here.</div>'}</section></div></div>`;
+    root.querySelector('.saved-page').onclick = event => {
+      const button = event.target.closest('[data-save-action]');
+      if (!button) return;
+      const {saveAction, listing} = button.dataset;
+      if (saveAction === 'add') basket.add(listing);
+      if (saveAction === 'remove-basket') basket.delete(listing);
+      if (saveAction === 'remove-saved') saved.delete(listing);
+      persist();
+      onChange(saveAction === 'add' ? 'Added to pickup basket.' : 'Listing removed.');
+    };
+  }
+
+  return {deck, collection, clearRequested, get count() {return basket.size;}};
+}
