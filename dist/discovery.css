@@ -295,7 +295,13 @@
 .welcome-shell{min-height:100svh;max-width:1450px;margin:0 auto;padding:clamp(15px,3vw,48px);display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:center;gap:clamp(24px,6vw,100px)}
 .top .location{margin:0;min-width:0;max-width:min(36vw,230px)}
 .location-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.map-locator{display:flex;align-items:flex-end;gap:6px}
+.map-locate-button{display:grid;place-items:center;flex:none;width:36px;height:36px;padding:0;border:1px solid #abbcaf;border-radius:9px;background:#fff;color:#244b36;box-shadow:0 1px 4px #0003}
+.map-locate-status{order:-1;max-width:min(190px,45vw);padding:5px 8px;border-radius:6px;background:#fffffff5;color:#192a21;font:600 .75rem/1.35 system-ui,sans-serif;overflow-wrap:anywhere}
+.map-locate-status:empty,#searchLocationStatus:empty{display:none}
+#searchLocationStatus{color:#4c6053;font-size:.9rem}
 .welcome-story{overflow:hidden;border-radius:46px 46px 110px 46px;background:#1f3b2e;color:#fff}
+.welcome-photo{overflow:hidden}
 .welcome-image{aspect-ratio:3/2;background-image:url('./welcome-scenes-yellow.webp');background-size:200% 200%;background-position:0 0}
 .welcome-image[data-slide="1"]{background-position:100% 0}.welcome-image[data-slide="2"]{background-position:0 100%}.welcome-image[data-slide="3"]{background-position:100% 100%}
 .welcome-story-inner{display:flex;flex-direction:column;align-items:flex-start;min-height:205px;padding:18px clamp(20px,3.8vw,44px) 24px}
@@ -361,3 +367,4 @@
   .top .brand{font-size:0;letter-spacing:0;flex:none}
   .top #account{margin-left:auto}
 }
+@media(prefers-reduced-motion:reduce){.welcome-image{scale:1!important}}

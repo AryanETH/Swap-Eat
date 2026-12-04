@@ -16,12 +16,60 @@ export function distance(a,b){
   return 6371*2*Math.asin(Math.sqrt(Math.min(1,h)));
 }
 
-export function createMap(element, center, zoom){
+export function getCurrentLocation(){
+  return new Promise((resolve,reject)=>{
+    if(!navigator.geolocation){
+      reject(new Error('Location is unavailable on this device.'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(({coords})=>{
+      const point={lat:coords.latitude,lng:coords.longitude};
+      if(!validPoint(point)||coords.accuracy>300){
+        reject(new Error('GPS is too approximate. Try again or choose a map pin.'));
+        return;
+      }
+      resolve(point);
+    },({code})=>reject(new Error(code===1
+      ? 'Allow location access in your browser, then try again.'
+      : 'Could not find your location. Try again or choose a map pin.')),
+    {enableHighAccuracy:true,timeout:12000,maximumAge:0});
+  });
+}
+
+export function createMap(element, center, zoom, {onLocate,requestLocation=getCurrentLocation}={}){
   if(!window.L) throw new Error('Map is unavailable. Try reloading.');
   const map=L.map(element,{touchZoom:true,scrollWheelZoom:true,zoomControl:true,maxZoom:22}).setView([center.lat,center.lng],zoom);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
     maxZoom:22, maxNativeZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(map);
+  const locator=L.control({position:'bottomright'});
+  locator.onAdd=()=>{
+    const panel=L.DomUtil.create('div','map-locator');
+    L.DomEvent.disableClickPropagation(panel);
+    const button=L.DomUtil.create('button','map-locate-button',panel);
+    button.type='button';
+    button.title='Use current location';
+    button.setAttribute('aria-label',button.title);
+    button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>';
+    const status=L.DomUtil.create('div','map-locate-status',panel);
+    status.setAttribute('role','status');
+    const isVisible=()=>panel.isConnected&&!element.hidden&&!element.closest('dialog:not([open])');
+    button.onclick=async()=>{
+      button.disabled=true;
+      status.textContent='Finding location…';
+      try{
+        const point=await requestLocation();
+        status.textContent='';
+        if(!point||!isVisible())return;
+        if(onLocate)onLocate(point);
+        else map.setView(point,Math.max(map.getZoom(),16),{animate:false});
+      }catch(error){
+        if(isVisible())status.textContent=error.message;
+      }finally{button.disabled=false;}
+    };
+    return panel;
+  };
+  locator.addTo(map);
   return map;
 }
 

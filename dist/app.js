@@ -1,9 +1,9 @@
 import * as data from './data.js?v=welcome-1';
 import {bindAddressSuggestions,lookupPlaceName} from './address-search.js?v=welcome-1';
-import {mountWelcome} from './welcome.js?v=mobile-requests-1';
+import {mountWelcome} from './welcome.js?v=map-locate-1';
 import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
 import {impactSource,landfillImpactMg,listedFoodGrams} from './impact.js?v=impact-1';
-import {createMap,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=provider-1';
+import {createMap,getCurrentLocation,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=map-locate-1';
 import {createDiscovery} from './discovery.js?v=welcome-1';
 
 const paths={
@@ -147,30 +147,35 @@ function chooseAddress(entry){
   changeLocation(entry.point);
 }
 
-function useCurrentSearchLocation(button){
-  if(!navigator.geolocation){toast('Location is unavailable on this device. Choose a map pin instead.');return;}
+async function requestSearchLocation(){
   const attempt=++gpsAttempt;
+  try{
+    const point=await getCurrentLocation();
+    return attempt===gpsAttempt?point:null;
+  }catch(error){
+    if(attempt===gpsAttempt)throw error;
+    return null;
+  }
+}
+function useSearchPoint(point){
+  gpsLocation=true;
+  selectedAddressId=null;
+  showMap=true;
+  if(!browseView())go('home');
+  changeLocation(point);
+}
+async function useCurrentSearchLocation(button){
+  const status=$('searchLocationStatus');
   button.disabled=true;
-  const label=button.querySelector('strong');
-  if(label)label.textContent='Finding location…';
-  navigator.geolocation.getCurrentPosition(({coords})=>{
-    if(attempt!==gpsAttempt||!button.isConnected||!dialog.open)return;
-    const point={lat:coords.latitude,lng:coords.longitude};
-    if(!validPoint(point)||coords.accuracy>300){
-      button.disabled=false;if(label)label.textContent='Use current location';
-      toast('GPS is too approximate. Choose a map pin instead.');return;
-    }
-    gpsLocation=true;
-    selectedAddressId=null;
-    showMap=true;
+  status.textContent='Finding location…';
+  try{
+    const point=await requestSearchLocation();
+    status.textContent='';
+    if(!point||!button.isConnected||!dialog.open)return;
     dialog.close();
-    if(!browseView())go('home');
-    changeLocation(point);
-  },()=>{
-    if(attempt!==gpsAttempt||!button.isConnected)return;
-    button.disabled=false;if(label)label.textContent='Use current location';
-    toast('Location unavailable. Check browser permissions or choose a pin.');
-  },{enableHighAccuracy:true,timeout:12000,maximumAge:0});
+    useSearchPoint(point);
+  }catch(error){status.textContent=error.message;}
+  finally{button.disabled=false;}
 }
 
 function openLocation(){
@@ -178,7 +183,7 @@ function openLocation(){
     '<button class="location-choice" data-action="add-address">'+icon('pin')+
     '<span><strong>Search address or choose a pin</strong></span></button>'+
     '<button class="location-choice" data-action="current-search-location">'+icon('locate')+
-    '<span><strong>Use current location</strong></span></button>'+
+    '<span><strong>Use current location</strong></span></button><div id="searchLocationStatus" role="status"></div>'+
 
     (selectedAddress()?'<button class="location-choice" data-action="rename-pin">'+icon('pin')+
       '<span><strong>Rename selected pin</strong></span></button>':'')+
@@ -225,7 +230,10 @@ function addAddress(){
     $('addressStatus').textContent='The map did not load. You can use an address suggestion or enter coordinates.';
     return;
   }
-  picker=createMap($('addressMap'),position||worldCenter,position?15:2);
+  picker=createMap($('addressMap'),position||worldCenter,position?15:2,{onLocate(point){
+    picker.setView(point,Math.max(picker.getZoom(),17),{animate:false});
+    setAddressPin(point);
+  }});
   picker.on('click',({latlng})=>{
     if (picker.getZoom()<12) {
       picker.setView(latlng,12);
@@ -628,7 +636,7 @@ function updateRadiusStroke(){
 }
 function renderMap(items,element){
   if(!marketMap){
-    marketMap=createMap(element,position,13);
+    marketMap=createMap(element,position,13,{onLocate:useSearchPoint,requestLocation:requestSearchLocation});
     mapPins=L.layerGroup().addTo(marketMap);
   }
   marketMap.invalidateSize();
@@ -1182,7 +1190,10 @@ function fullPrivateAddress(form,point){
 function bindPrivatePin(form,onSelect,existing){
   const input=form.elements.pinCoordinates,element=form.querySelector('.profile-pin-map');
   const first=existing?.point||position;
-  const map=window.L?createMap(element,first||worldCenter,first?18:3):null;
+  const map=window.L?createMap(element,first||worldCenter,first?18:3,{onLocate(point){
+    map.setView(point,Math.max(map.getZoom(),18),{animate:false});
+    set(point);
+  }}):null;
   element.hidden=!map;
   let marker;
   function set(point){
@@ -1591,6 +1602,8 @@ document.addEventListener('click',async e=>{
 dialog.addEventListener('cancel',()=>{afterSignIn=null;});
 dialog.addEventListener('close',()=>{
   if(dialog.open)return;
+  picker?.remove();
+  picker=null;
   listingCamera?.stop();
   listingCamera=null;
   listingDetailsId=undefined;
