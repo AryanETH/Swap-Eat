@@ -370,7 +370,9 @@ function openFilters(focusSort=false){
     $('applyBrowseFilters').textContent=position?'Show '+matches+' '+(matches===1?'result':'results'):'Show results';
   };
   const setFields=values=>{
-    Object.entries(values).forEach(([key,value])=>{sheet.elements[key].value=value;});
+    const {diet,...fields}=values;
+    Object.entries(fields).forEach(([key,value])=>{sheet.elements[key].value=value;});
+    Array.from(sheet.elements.diet).forEach(option=>{option.checked=option.value===diet;});
     updateCount();
   };
   setFields(current);
