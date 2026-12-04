@@ -4,6 +4,7 @@ const stories=[
   ['Give fresh bakes a second chance','Discover surplus from bakeries and shops in your area.','A baker hands over fresh buns in a yellow Swap Eat bag'],
   ['Bring neighbours together','Share, swap, and make the most of good food.','Neighbours share dinner around a table with a yellow Swap Eat food box'],
 ];
+const storyDuration=5000;
 export function mountWelcome(main,registration) {
   main.innerHTML='<section class="welcome-shell">'+
     '<section class="welcome-story" aria-label="Ways to use Swap Eat"><div class="welcome-photo"><div class="welcome-image" role="img"></div></div>'+
@@ -21,23 +22,34 @@ export function mountWelcome(main,registration) {
   const description=main.querySelector('.welcome-description');
   const dots=[...main.querySelectorAll('[data-story]')];
   const toggle=main.querySelector('.welcome-pause');
-  let slide=0,timer,paused=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+  let slide=0,timer,zoom,paused=reducedMotion.matches;
   function show(index){
     slide=index;
+    zoom?.cancel();
+    zoom=null;
     photo.dataset.slide=String(index);
     [headline.textContent,description.textContent]=stories[index];
     photo.setAttribute('aria-label',stories[index][2]);
     dots.forEach((dot,i)=>dot.setAttribute('aria-pressed',String(i===index)));
+    if(!reducedMotion.matches){
+      zoom=photo.animate([{scale:1},{scale:1.055}],{duration:storyDuration,fill:'forwards'});
+      if(paused)zoom.pause();
+    }
   }
   function schedule(){
     clearInterval(timer);
     toggle.textContent=paused?'Play':'Pause';
     toggle.setAttribute('aria-label',paused?'Play stories':'Pause stories');
-    if(!paused)timer=setInterval(()=>show((slide+1)%stories.length),5000);
+    if(paused)zoom?.pause();
+    else{
+      zoom?.play();
+      timer=setInterval(()=>show((slide+1)%stories.length),storyDuration);
+    }
   }
   dots.forEach((dot,index)=>dot.onclick=()=>{show(index);schedule();});
   toggle.onclick=()=>{paused=!paused;schedule();};
   show(0);
   schedule();
-  return ()=>clearInterval(timer);
+  return ()=>{clearInterval(timer);zoom?.cancel();};
 }
