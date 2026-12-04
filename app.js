@@ -1,4 +1,5 @@
-import * as data from './data.js?v=listing-edit-1';
+import * as data from './data.js?v=impact-1';
+import {impactSource,landfillImpactMg,listedFoodGrams} from './impact.js?v=impact-1';
 import {createMap,distance,encodePhotos,inPickupRange,validPoint,pickupRadiusKm,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl} from './nearby.js?v=pickup-map-1';
 import {createDiscovery} from './discovery.js?v=listing-edit-1';
 
@@ -16,6 +17,7 @@ const paths={
   arrow:'M4 12h15m-6-6 6 6-6 6',
   chevron:'m6 9 6 6 6-6',
   navigation:'M3 11 21 3l-8 18-2-8-8-2Z',
+  trophy:'M8 21h8m-4-5v5M8 4h8v7a4 4 0 1 1-8 0V4Zm0 2H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4',
   leaf:'M20 4c-8 0-13 3-13 9a4 4 0 0 0 4 4c6 0 9-5 9-13ZM4 20l9-9',
   plate:'M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm3 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   store:'M3 9l2-5h14l2 5v3H3V9Zm2 3v8h14v-8M9 20v-5h6v5',
@@ -736,14 +738,89 @@ function form(title,fields,submit,fn,extra=''){
     finally{button.disabled=false;}
   };
 }
+const impactNumber=new Intl.NumberFormat('en-IN',{maximumFractionDigits:3});
+function foodWeight(grams) {
+  return impactNumber.format(grams/1000)+' kg';
+}
+function co2Weight(mg) {
+  if (mg>0 && mg<1000) return '<0.001 kg CO₂e';
+  return impactNumber.format(mg/1000000)+' kg CO₂e';
+}
+async function leaderboard() {
+  if (!user) return;
+  const uid=user.uid;
+  modal('Impact leaderboard',
+    '<p class="muted">All-time ranking by estimated landfill emissions avoided from completed food swaps.</p>'+
+    '<div id="impactResults" aria-live="polite"><p class="muted">Loading leaderboard…</p></div>'+
+    '<details class="impact-method"><summary>How we estimate CO₂e</summary>'+
+    '<p>We multiply the food weight confirmed at collection by a U.S. EPA WARM v16 net landfill factor. '+
+    'The estimates assume the food would have gone to landfill and exclude pickup travel and food production. Local disposal conditions may differ.</p>'+
+    '<ul><li>Meals (mixed food) · 0.551 kg CO₂e per kg</li><li>Bakery (bread proxy) · 1.091 kg CO₂e per kg</li>'+
+    '<li>Produce (fruit and vegetables) · 0.254 kg CO₂e per kg</li></ul>'+
+    '<p>Each collected Swap listing credits its provider once using the public provider name. The board shows up to 50 providers.</p>'+
+    '<a href="'+impactSource+'" target="_blank" rel="noopener noreferrer">EPA WARM, Exhibit 1-10</a></details>'+
+    '<button type="button" class="secondary impact-back" data-action="profile">Back to profile</button>');
+  const result=$('impactResults');
+  try {
+    const {own,leaders}=await data.readLeaderboard();
+    if (!dialog.open || !result.isConnected || user?.uid!==uid) return;
+    let rank=0;
+    const rows=leaders.map((entry,index)=>{
+      if (index===0 || entry.co2eMg!==leaders[index-1].co2eMg) rank=index+1;
+      const isYou=entry.id===uid;
+      return '<li class="impact-rank'+(isYou?' impact-you':'')+'"><span class="impact-position">'+rank+'</span>'+
+        '<div><strong>'+escape(entry.name)+(isYou?' (you)':'')+'</strong>'+
+        '<small>'+entry.swaps+(entry.swaps===1?' swap':' swaps')+' · '+foodWeight(entry.foodGrams)+' rescued</small></div>'+
+        '<strong>'+escape(co2Weight(entry.co2eMg))+'</strong></li>';
+    }).join('');
+    result.innerHTML='<div class="impact-summary"><strong>Your impact</strong>'+
+      '<span>'+escape(co2Weight(own?.co2eMg||0))+'</span><small>'+
+      (own?.swaps||0)+' completed swaps · '+foodWeight(own?.foodGrams||0)+' rescued</small></div>'+
+      (rows?'<ol class="impact-ranks" aria-label="Leaderboard rankings">'+rows+'</ol>':
+        '<p class="muted">The first completed swap with a recorded food weight will appear here.</p>');
+  } catch {
+    if (dialog.open && result.isConnected && user?.uid===uid)
+      result.innerHTML='<p role="status">Leaderboard unavailable. <button type="button" class="secondary" data-action="leaderboard">Try again</button></p>';
+  }
+}
+function confirmCollection(item) {
+  if (!item || item.owner!==user?.uid) return;
+  const listing=find(item.listing);
+  const scores=listing?.mode==='Swap' && ['reserved','expired'].includes(listing.status);
+  const ready=scores?listedFoodGrams(listing):null;
+  form('Confirm collection',
+    '<p class="muted">Confirm that '+escape(item.title)+' has been handed to the requester.</p>'+
+    (scores?'<label>Food collected (kg)<input name="foodWeight" type="number" inputmode="decimal" min="0.001" max="10000" step="0.001" required value="'+
+      (ready===null?'':ready/1000)+'"></label><p class="muted">Enter the food weight without the packaging. Your swap and its estimated impact will appear with your provider name.</p>'+
+      '<p id="collectionImpact" class="impact-preview" aria-live="polite"></p>':''),
+    'Mark collected',async values=>{
+      const grams=scores?Math.round(Number(values.foodWeight)*1000):null;
+      await data.completePickup(item,grams);
+      dialog.close();
+      toast(scores?'Pickup collected. Estimated impact added to the leaderboard.':'Pickup marked as collected.');
+    });
+  if (scores) {
+    const weight=$('modal').querySelector('[name="foodWeight"]');
+    const preview=$('collectionImpact');
+    const refresh=()=>{
+      preview.textContent=weight.value&&weight.validity.valid
+        ?co2Weight(landfillImpactMg(listing.category,Math.round(Number(weight.value)*1000)))+' estimated avoided'
+        :'Enter the food weight to see its estimated impact.';
+    };
+    weight.addEventListener('input',refresh);
+    refresh();
+  }
+}
 function account(mode='signin', resume){
-  if(data.isDemo){modal('Demo mode','<p class="muted">You can try listings and pickup requests here. Demo activity stays in this browser.</p>');return;}
+  if(data.isDemo){modal('Profile','<p class="muted">Demo activity stays in this browser.</p>'+
+    '<button type="button" class="secondary impact-profile" data-action="leaderboard">'+icon('trophy')+' Impact leaderboard</button>');return;}
   if(user){
     form('Profile','<label>Phone number<input name="phone" type="tel" required value="'+escape(profile?.phone||'')+'"></label><label>Name<input name="name" maxlength="60" required value="'+escape(user.displayName||'')+'"></label><label>Email<input value="'+escape(user.email)+'" readonly></label>','Save profile',async({name,phone})=>{
       name=name.trim();
       if(!name)throw new Error('Enter your name.');
       await data.saveProfile(name,phone);profile={...profile,name,phone:phone.trim()};dialog.close();toast('Profile updated');resume?.();
-    },'<a class="secondary support-link" href="mailto:swapeatmail@gmail.com">Contact support</a><button type="button" class="secondary" data-action="logout">Sign out</button>');
+    },'<button type="button" class="secondary impact-profile" data-action="leaderboard">'+icon('trophy')+' Impact leaderboard</button>'+
+      '<a class="secondary support-link" href="mailto:swapeatmail@gmail.com">Contact support</a><button type="button" class="secondary" data-action="logout">Sign out</button>');
     return;
   }
   const reset=mode==='reset', sign=mode==='signin';
@@ -991,12 +1068,9 @@ document.addEventListener('click',async e=>{
     if(d.tab){requestTab=d.tab;myRequests();loadMatchedPhones();}
     if (d.layout) {browseLayout=d.layout;results();}
     if (d.chat) pickupChat(requests.find(request=>request.id===d.chat));
-    if (d.collected) {
-      const item=requests.find(request=>request.id===d.collected);
-      if (item && item.owner===user?.uid) form('Confirm collection',
-        '<p class="muted">Confirm that '+escape(item.title)+' has been handed to the requester.</p>',
-        'Mark collected',async()=>{await data.completePickup(item);dialog.close();toast('Pickup marked as collected.');});
-    }
+    if (d.collected) confirmCollection(requests.find(request=>request.id===d.collected));
+    if (d.action==='leaderboard') await leaderboard();
+    if (d.action==='profile') account();
     if (d.match) matchDetails(requests.find(request=>request.id===d.match));
     if (d.action==='voice') startVoice(btn);
     if (d.action==='view-pickup') {dialog.close();requestTab='sent';go('requests');}

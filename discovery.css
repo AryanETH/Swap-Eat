@@ -210,3 +210,22 @@
 .pickup-map-locate{position:absolute;z-index:1000;right:12px;bottom:25px;display:grid;place-items:center;width:44px;height:44px;padding:0;border:1px solid #cce0d3;border-radius:50%;background:#fff;color:#24543a;box-shadow:0 2px 8px #183a2940}
 .pickup-map-locate svg{width:22px;height:22px;pointer-events:none}
 .pickup-map-status:empty{margin:0;padding:0}
+
+/* Profile impact and leaderboard */
+.impact-profile{display:flex;align-items:center;justify-content:center;gap:8px}
+.impact-profile svg{width:19px;height:19px;flex:none}
+.impact-summary{display:grid;gap:5px;margin:14px 0;padding:16px;background:#edf6ef;border-radius:14px;color:#184c2f}
+.impact-summary span{font-size:1.55rem;font-weight:750}
+.impact-ranks{margin:0;padding:0;list-style:none}
+.impact-rank{display:grid;grid-template-columns:2rem minmax(0,1fr) minmax(5.5rem,auto);align-items:center;gap:8px;padding:12px 8px;border-bottom:1px solid #dce8e0;font-size:.9rem}
+.impact-rank strong{overflow-wrap:anywhere}
+.impact-rank strong:last-child{text-align:right;color:#184c2f}
+.impact-rank div strong:last-child{text-align:left}
+.impact-rank small{display:block;margin-top:3px;color:#52675a}
+.impact-position{font-weight:750;font-variant-numeric:tabular-nums}
+.impact-you{background:#f2f8f4}
+.impact-method{margin:16px 0;font-size:.88rem;line-height:1.5}
+.impact-method summary{cursor:pointer;font-weight:700}
+.impact-method ul{padding-inline-start:1.4em}
+.impact-back{width:100%}
+.impact-preview{margin:0;font-size:.9rem;font-weight:650;color:#184c2f}
