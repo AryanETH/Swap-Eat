@@ -202,3 +202,48 @@ export function expireListings(items){
       .catch(()=>{}).finally(()=>expiring.delete(item.id));
   }
 }
+
+export function watchPickupMessages(item, onData, onError) {
+  if (isDemo) {
+    onData((cache.messages?.[item.id] || []).slice(-50));
+    return () => {};
+  }
+  const messages = F.collection(ref('requests',item.id),'messages');
+  const query = F.query(messages,F.orderBy('sentAt','desc'),F.limit(50));
+  return F.onSnapshot(query,snapshot => onData(snapshot.docs.map(doc => doc.data()).reverse()),onError);
+}
+
+export async function sendPickupMessage(item,text) {
+  const sender = currentUser?.uid;
+  if (!sender || ![item.owner,item.buyer].includes(sender)) throw new Error('Pickup chat is unavailable.');
+  text = text.trim();
+  if (!text || text.length > 500) throw new Error('Enter a message up to 500 characters.');
+  if (isDemo) {
+    const original = cache.requests.find(request => request.id === item.id);
+    if (original?.status !== 'accepted' || Date.parse(original.pickup) <= Date.now())
+      throw new Error('This pickup chat is closed.');
+    cache.messages ??= {};
+    (cache.messages[item.id] ??= []).push({sender,text});
+    demoSave();
+    return;
+  }
+  return F.addDoc(F.collection(ref('requests',item.id),'messages'),{sender,text,sentAt:F.serverTimestamp()});
+}
+
+export async function completePickup(item) {
+  if (isDemo) {
+    const original = cache.requests.find(request => request.id === item.id);
+    if (original?.owner !== currentUser.uid || original.status !== 'accepted')
+      throw new Error('This pickup is already closed.');
+    original.status='collected';
+    demoSave();
+    return;
+  }
+  return F.runTransaction(db,async tx => {
+    const target = ref('requests',item.id);
+    const original = (await tx.get(target)).data();
+    if (original?.owner !== currentUser?.uid || original.status !== 'accepted')
+      throw new Error('This pickup is already closed.');
+    tx.update(target,{status:'collected'});
+  });
+}
