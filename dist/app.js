@@ -1,5 +1,6 @@
-import * as data from './data.js?v=pickup-code';
+import * as data from './data.js?v=swipe-discovery-1';
 import {createMap,distance,encodePhotos} from './nearby.js';
+import {createDiscovery} from './discovery.js?v=swipe-discovery-1';
 
 const paths={
   swap:'M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4',
@@ -22,12 +23,12 @@ const areas=['Lalghati','Karond','Gandhi Nagar','Other'];
 const categories=['Meals','Bakery','Produce'];
 const modes=['Share','Swap','Deal'];
 const foodNames='Aloo Paratha,Paneer Paratha,Gobi Paratha,Roti,Chapati,Naan,Kulcha,Puri,Bhatura,Thepla,Dosa,Masala Dosa,Idli,Vada,Uttapam,Upma,Poha,Dhokla,Khandvi,Handvo,Pav Bhaji,Vada Pav,Samosa,Kachori, pakora,Aloo Tikki,Chole Bhature,Chole,Rajma,Dal Tadka,Dal Fry,Dal Makhani,Moong Dal,Masoor Dal,Sambar,Rasam,Kadhi,Palak Paneer,Paneer Butter Masala,Shahi Paneer,Kadai Paneer,Matar Paneer,Paneer Tikka,Malai Kofta,Aloo Gobi,Aloo Matar,Bhindi Masala,Baingan Bharta,Dum Aloo,Jeera Aloo,Mixed Vegetable,Vegetable Korma,Chana Masala,Chana Dal,Khichdi,Vegetable Pulao,Jeera Rice,Lemon Rice,Curd Rice,Tamarind Rice,Vegetable Biryani,Chicken Biryani,Egg Biryani,Chicken Curry,Butter Chicken,Tandoori Chicken,Egg Curry,Fish Curry,Mutton Curry,Momos,Noodles,Fried Rice,Manchurian,Spring Roll,Sandwich,Burger,Pizza,Salad,Curd,Raita,Chutney,Achar,Gulab Jamun,Jalebi,Rasgulla,Rasmalai,Kheer,Halwa,Gajar Halwa,Besan Ladoo,Motichoor Ladoo,Barfi,Peda,Milk,Tea,Coffee,Lassi,Buttermilk,Fresh Fruit,Banana,Apple'.split(',').map(x=>x.trim());
-const nav=[['home','Home','food'],['dashboard','Dashboard','explore'],['requests','Requests','inbox'],['listings','My listings','bag']];
+const nav=[['home','Home','food'],['dashboard','Discover','explore'],['saved','Saved','bag'],['requests','Requests','inbox'],['listings','My listings','bag']];
 const modeText={Share:'Free',Swap:'Swap',Deal:'Deal'};
 const dialog=$('dialog');
 const fmt=new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short'});
 const date=(value)=>fmt.format(new Date(value));
-const labels={pending:'Pending',accepted:'Accepted',declined:'Declined',cancelled:'Cancelled',available:'Available',reserved:'Already requested',expired:'Expired',removed:'Withdrawn'};
+const labels={pending:'Pending',accepted:'Accepted',collected:'Collected',declined:'Declined',cancelled:'Cancelled',available:'Available',reserved:'Already requested',expired:'Expired',removed:'Withdrawn'};
 let listings=[], requests=[], user=null, view='', area='All Bhopal', category='All', search='', sort='new', requestTab='sent', toastTimer, afterSignIn=null;
 const bhopal={lat:23.2599,lng:77.4126};
 let profile=null;
@@ -79,6 +80,21 @@ function locate(){
 const find=(id)=>listings.find(l=>l.id===id);
 const available=(item)=>item?.status==='available' && Date.parse(item.pickup)>Date.now();
 const money=(item)=>item.mode==='Deal'?'₹'+item.price:modeText[item.mode];
+let browseLayout = 'swipe';
+let maxPrice = '';
+let recognition;
+const matchQueue = [];
+let stopChat;
+let chatRequestId;
+const discovery = createDiscovery({
+  escape, icon, pickupTime:shortTime, getPhotos:data.getPhotos, available,
+  onChange(message) {
+    if (view === 'dashboard') results();
+    if (view === 'saved') renderSaved();
+    tabs();
+    if (message) toast(message);
+  }
+});
 const options=(items,val='')=>items.map(x=>'<option'+(x===val?' selected':'')+'>'+escape(x)+'</option>').join('');
 function toast(message){clearTimeout(toastTimer);$('toast').textContent=message;toastTimer=setTimeout(()=>$('toast').textContent='',4200);}
 function fail(e){
@@ -95,7 +111,7 @@ function rowTitle(title,count=''){
 }
 function tabs(){
   const pending=requests.filter(r=>r.owner===user?.uid && r.status==='pending' && available(find(r.listing))).length;
-  const tabHtml=nav.map(([route,label,name])=>'<button data-route="'+route+'"'+(view===route?' aria-current="page"':'')+'>'+icon(name)+label+(route==='requests'&&pending?' ('+pending+')':'')+'</button>').join('');
+  const tabHtml=nav.map(([route,label,name])=>'<button data-route="'+route+'"'+(view===route?' aria-current="page"':'')+'>'+icon(name)+label+(route==='requests'&&pending?' ('+pending+')':route==='saved'&&discovery.count?' ('+discovery.count+')':'')+'</button>').join('');
   $('desktop').innerHTML=tabHtml;
   $('bottom').innerHTML=tabHtml+'<button data-action="post">'+icon('plus')+'List food</button>';
   updateCity();
@@ -130,11 +146,16 @@ function landing(){
 function dashboard(){
   $('main').innerHTML='<section id="market"><div class="section-head"><h1>Find food nearby</h1><span id="count" class="count"></span>'+(data.isDemo?'<button class="chip demo" data-action="demo">Demo mode</button>':'')+'</div>'+
   '<div class="filters"><label class="search">'+icon('search')+'<input type="search" id="search" aria-label="Search listings" placeholder="Search food or area"></label><select id="sort" aria-label="Sort listings"><option value="new">Newest</option><option value="soon">Pickup soon</option><option value="price">Lowest price</option></select></div>'+
+  '<div class="market-controls actions"><div class="market-switch" aria-label="Browse layout"><button data-layout="swipe">Swipe</button><button data-layout="grid">Grid</button></div>'+
+  '<div class="market-setting"><label>Deal budget <select id="budget"><option value="">Any price</option><option value="50">Under ₹50</option><option value="100">Under ₹100</option><option value="200">Under ₹200</option></select></label>'+
+  ((window.SpeechRecognition || window.webkitSpeechRecognition)?'<button type="button" class="chip" data-action="voice" aria-pressed="false">Voice search</button>':'')+'</div></div>'+
   '<div class="chips"><button class="chip" data-action="nearby">Use my location · 5 km</button><button class="chip" data-action="map" id="mapToggle"></button></div><div id="liveMap" class="map" aria-label="Live food pickup map"></div><div class="chips" id="chips"></div><div id="results"></div></section>';
   $('search').value=search;
   $('search').oninput=e=>{search=e.target.value;results();};
   $('sort').value=sort;
   $('sort').onchange=e=>{sort=e.target.value;results();};
+  $('budget').value=maxPrice;
+  $('budget').onchange=event=>{maxPrice=event.target.value;results();};
   results();
 }
 function results(){
@@ -142,6 +163,7 @@ function results(){
     && (!position || (item.location && distance(position,item.location)<=5))
     && (area==='All Bhopal'||area===item.area)
     && (category==='All'||category===item.category||category===item.mode)
+    && (!maxPrice || item.mode!=='Deal' || Number(item.price)<Number(maxPrice))
     && [item.title,item.area,item.provider,item.ingredients].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
   const comparisons={new:(a,b)=>b.createdAt-a.createdAt,soon:(a,b)=>Date.parse(a.pickup)-Date.parse(b.pickup),price:(a,b)=>a.price-b.price};
   items.sort(comparisons[sort]);
@@ -153,6 +175,19 @@ function results(){
   if(showMap && window.L) renderMap(items,mapEl);
   $('chips').innerHTML=['All',...categories,...modes].map(x=>'<button class="chip" data-filter="'+x+'" aria-pressed="'+(category===x)+'">'+x+'</button>').join('');
   $('count').textContent=items.length+' '+(items.length===1?'listing':'listings');
+  document.querySelectorAll('[data-layout]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.layout === browseLayout));
+  });
+  const output = $('results');
+  if (browseLayout === 'swipe') {
+    if (!output.classList.contains('swipe-results')) output.replaceChildren();
+    output.classList.add('swipe-results');
+    discovery.deck(output, items, user, requests, item => position && item.location
+      ? distance(position,item.location).toFixed(1)+' km' : '');
+    return;
+  }
+  output.classList.remove('swipe-results');
+  output.onclick = null;
   $('results').innerHTML=items.length?'<div class="grid">'+items.map(item=>
     '<article class="card"><button class="card-open" data-item="'+escape(item.id)+'">'+media(item)+'<div class="card-body"><h3>'+escape(item.title)+'</h3><span class="line">'+icon('pin')+escape(item.area)+' · '+escape(item.providerName||item.provider)+(position&&item.location?' · '+distance(position,item.location).toFixed(1)+' km':'')+'</span><div class="card-bottom"><span class="line">'+icon('time')+shortTime(item.pickup)+'</span><span class="price">'+(item.status==='reserved'?'Already requested':money(item))+'</span></div></div></button></article>'
   ).join('')+'</div>':'<div class="empty">No available food matches your filters.</div>';
@@ -237,10 +272,25 @@ function myListings(){
 }
 function pickupDetails(request){
   if(!request.pickupNote)return '';
-  const match=request.status==='accepted' && request.pickupNote.match(/\nPickup code: ([0-9]{4})$/);
+  const match=['accepted','collected'].includes(request.status) && request.pickupNote.match(/\nPickup code: ([0-9]{4})$/);
   const note=match?request.pickupNote.slice(0,match.index):request.pickupNote;
   return '<p><strong>Pickup</strong> '+escape(note)+'</p>'+
     (match?'<p><strong>Pickup code</strong> <code>'+match[1]+'</code></p>':'');
+}
+function matchDetails(request) {
+  if (!request || request.status !== 'accepted' || request.buyer !== user?.uid) return;
+  modal('Pickup matched', '<div class="pickup-match"><div class="match-symbol" aria-hidden="true">✓</div><h3>'+escape(request.title)+'</h3>'+
+    '<p>The provider accepted your request. Your pickup details are ready.</p>'+
+    pickupDetails(request)+'<div class="actions"><button class="primary" data-action="view-pickup">View request</button>'+
+    '<button class="secondary" data-action="close">Continue browsing</button></div></div>');
+}
+function pickupProgress(status) {
+  if (!['pending','accepted','collected'].includes(status)) return '';
+  return '<ol class="pickup-steps" aria-label="Pickup progress"><li'+(status==='pending'?' aria-current="step"':'')+
+    '>Request sent</li><li'+(status==='accepted'?' aria-current="step"':'')+'>Pickup confirmed</li><li'+(status==='collected'?' aria-current="step"':'')+'>'+(status==='collected'?'Collected':'Collect food')+'</li></ol>';
+}
+function renderSaved() {
+  discovery.collection($('main'), listings, user, requests, media);
 }
 function myRequests(){
   const received=requestTab==='received';
@@ -251,16 +301,71 @@ function myRequests(){
     const closed=r.status==='pending' && !available(listing);
     const status=closed?'Unavailable':labels[r.status];
     const id=escape(r.id);
-    return '<div class="row"><div><strong>'+escape(r.title)+'</strong><p class="muted">'+date(r.pickup)+'</p>'+(r.message?'<p>'+escape(r.message)+'</p>':'')+pickupDetails(r)+(r.status==='accepted'?'<p class="match-phone" data-request-phone="'+escape(r.id)+'">Loading contact…</p>':'')+'</div><div class="actions"><span class="badge">'+status+'</span>'+
+    return '<div class="row"><div><strong>'+escape(r.title)+'</strong><p class="muted">'+date(r.pickup)+'</p>'+(r.message?'<p>'+escape(r.message)+'</p>':'')+pickupProgress(closed?'unavailable':r.status)+pickupDetails(r)+(r.status==='accepted'?'<p class="match-phone" data-request-phone="'+escape(r.id)+'">Loading contact…</p>':'')+'</div><div class="actions"><span class="badge">'+status+'</span>'+
+    (['accepted','collected'].includes(r.status)?'<button class="secondary" data-chat="'+id+'">Pickup chat</button>':'')+
+    (r.status==='accepted' && received?'<button class="primary" data-collected="'+id+'">Mark collected</button>':'')+
+    (r.status==='accepted' && !received?'<button class="secondary" data-match="'+id+'">View pickup</button>':'')+
     (r.status==='accepted' && received?'<button class="secondary" data-release="'+id+'">Reopen listing</button>':'')+(r.status==='pending'?(received?(!closed?'<button class="primary" data-accept="'+id+'">Accept</button>':'')+'<button class="secondary" data-response="declined" data-id="'+id+'">Decline</button>':'<button class="secondary" data-response="cancelled" data-id="'+id+'">Cancel</button>'):'')+'</div></div>';
   }).join(''):'<div class="empty">No '+requestTab+' requests.</div>'));
+}
+function closeChatSubscription() {
+  stopChat?.();
+  stopChat = undefined;
+  chatRequestId = undefined;
+}
+function pickupChat(item) {
+  if (!item || !['accepted','collected'].includes(item.status) ||
+      ![item.owner,item.buyer].includes(user?.uid)) return;
+  const canSend = item.status === 'accepted' && Date.parse(item.pickup) > Date.now();
+  modal('Pickup chat', '<div class="pickup-chat"><p class="muted">'+escape(item.title)+'</p>'+
+    '<div class="pickup-transcript" role="log" aria-label="Messages" tabindex="0"></div>'+
+    (canSend ? '<div class="actions pickup-prompts"><button class="secondary" data-prompt="I’m on my way.">I’m on my way</button>'+
+      '<button class="secondary" data-prompt="Where should we meet?">Where should we meet?</button></div>'+
+      '<form class="stack"><label>Your message<textarea name="text" maxlength="500" rows="2" required></textarea></label>'+
+      '<button class="primary" type="submit">Send message</button></form>' : '<p class="muted">This pickup chat is closed.</p>')+
+    '<p class="error" role="alert"></p><a href="mailto:swapeatmail@gmail.com">Report a pickup issue</a></div>');
+  chatRequestId = item.id;
+  const chat = $('modal').querySelector('.pickup-chat');
+  const transcript = chat.querySelector('.pickup-transcript');
+  const alert = chat.querySelector('.error');
+  function update(messages) {
+    transcript.innerHTML = messages.length ? messages.map(message => '<p class="pickup-message'+
+      (message.sender===user?.uid?' sent':'')+'"><span>'+ (message.sender===user?.uid?'You':'Pickup partner')+
+      '</span>'+escape(message.text)+'</p>').join('') : '<p class="muted">Start by confirming your pickup time.</p>';
+    transcript.scrollTop=transcript.scrollHeight;
+  }
+  stopChat = data.watchPickupMessages(item,update,err=>{alert.textContent=fail(err);});
+  const chatForm=chat.querySelector('form');
+  if (!chatForm) return;
+  chat.querySelector('.pickup-prompts').onclick = event => {
+    const prompt=event.target.closest('[data-prompt]')?.dataset.prompt;
+    if (prompt) {chatForm.elements.text.value=prompt;chatForm.elements.text.focus();}
+  };
+  chatForm.onsubmit = async event => {
+    event.preventDefault();
+    const send=chatForm.querySelector('[type=submit]');
+    send.disabled=true;
+    alert.textContent='';
+    try {
+      await data.sendPickupMessage(item,chatForm.elements.text.value);
+      chatForm.reset();
+      if (data.isDemo) data.watchPickupMessages(item,update,()=>{});
+    } catch (error) {alert.textContent=fail(error);}
+    finally {send.disabled=false;}
+  };
 }
 function loadMatchedPhones(){
   document.querySelectorAll('[data-request-phone]').forEach(node=>{
     const item=requests.find(r=>r.id===node.dataset.requestPhone);
     if(!item)return;
     data.matchedPhone(item).then(phone=>{
-      if(node.isConnected)node.textContent=phone?'Contact: '+phone:'Contact unavailable';
+      if (!node.isConnected) return;
+      const digits = phone?.replace(/[^+0-9]/g,'');
+      if (!digits || !/^\+?\d{7,20}$/.test(digits)) {node.textContent='Contact unavailable';return;}
+      const link = document.createElement('a');
+      link.href='tel:'+digits;
+      link.textContent='Call '+phone;
+      node.replaceChildren(link);
     }).catch(()=>{if(node.isConnected)node.textContent='Contact unavailable';});
   });
 }
@@ -268,6 +373,7 @@ function render(){
   tabs();
   if(view==='home'){if(!$('landing-title'))landing();}
   else if(view==='dashboard'){if($('results'))results();else dashboard();}
+  else if(view==='saved') renderSaved();
   else if(view==='listings') myListings();
   else {myRequests();loadMatchedPhones();}
 }
@@ -279,6 +385,7 @@ function navigate(){
 }
 function go(route){if(location.hash==='#'+route) navigate();else location.hash=route;}
 function modal(title,html){
+  closeChatSubscription();
   dialog.classList.toggle('listing-dialog',title==='List food');
   picker?.remove();
   picker=null;
@@ -300,13 +407,13 @@ function form(title,fields,submit,fn,extra=''){
     finally{button.disabled=false;}
   };
 }
-function account(mode='signin'){
+function account(mode='signin', resume){
   if(data.isDemo){modal('Demo mode','<p class="muted">You can try listings and pickup requests here. Demo activity stays in this browser.</p>');return;}
   if(user){
     form('Profile','<label>Phone number<input name="phone" type="tel" required value="'+escape(profile?.phone||'')+'"></label><label>Name<input name="name" maxlength="60" required value="'+escape(user.displayName||'')+'"></label><label>Email<input value="'+escape(user.email)+'" readonly></label>','Save profile',async({name,phone})=>{
       name=name.trim();
       if(!name)throw new Error('Enter your name.');
-      await data.saveProfile(name,phone);profile={name,phone};dialog.close();toast('Profile updated');
+      await data.saveProfile(name,phone);profile={name,phone};dialog.close();toast('Profile updated');resume?.();
     },'<a class="secondary support-link" href="mailto:swapeatmail@gmail.com">Contact support</a><button type="button" class="secondary" data-action="logout">Sign out</button>');
     return;
   }
@@ -402,11 +509,17 @@ function details(item){
 function requestPickup(item){
   if(!item || !available(item))return toast('This listing is no longer available.');
   if(!user){afterSignIn=()=>requestPickup(find(item.id));account();return;}
+  if (item.owner===user.uid || requests.some(r=>r.listing===item.id && r.buyer===user.uid)) return toast('You cannot request this listing again.');
+  if (!data.isDemo && !profile?.phone) {account('profile',()=>requestPickup(find(item.id)));return;}
   const swap=item.mode==='Swap';
-  form(swap?'Offer a swap':'Request food','<span class="muted">'+escape(item.title)+' · '+escape(item.area)+'</span><label>'+ (swap?'What can you offer?':'Pickup note (optional)')+'<textarea name="message" rows="3" maxlength="350" '+(swap?'required':'')+'></textarea></label>','Send request',async values=>{
+  const summary = '<div class="basket-summary"><strong>'+escape(item.title)+'</strong><p>'+escape(item.area+' · '+shortTime(item.pickup))+
+    '</p><p>'+escape(item.servings+' '+(item.unit||'servings')+' · '+money(item))+'</p>'+
+    (item.mode==='Deal'?'<p>Arrange payment at pickup.</p>':'')+'</div>';
+  form(swap?'Offer a swap':'Request food',summary+'<label>'+ (swap?'What can you offer?':'Pickup note (optional)')+'<textarea name="message" rows="3" maxlength="350" '+(swap?'required':'')+'></textarea></label>','Send request',async values=>{
     const note=values.message.trim();
     if(swap&&!note)throw new Error('Enter what you can offer in return.');
     await data.request(item,note,profile?.phone);
+    discovery.clearRequested(item.id);
     dialog.close();requestTab='sent';go('requests');toast('Request sent');
   });
 }
@@ -416,6 +529,38 @@ function accept(item){
     if(!values.note.trim())throw new Error('Enter pickup instructions.');
     await data.respond(item,'accepted',values.note.trim(),profile?.phone);dialog.close();toast('Request accepted');
   });
+}
+function startVoice(button) {
+  if (recognition) return recognition.stop();
+  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const instance = new Speech();
+  recognition = instance;
+  instance.lang = 'en-IN';
+  instance.onresult = event => {
+    if (view !== 'dashboard' || !$('search')) return;
+    search = event.results[0][0].transcript;
+    $('search').value = search;
+    results();
+  };
+  instance.onerror = () => toast('Voice search is unavailable. You can type your search.');
+  instance.onend = () => {
+    recognition = null;
+    button.setAttribute('aria-pressed','false');
+    button.textContent='Voice search';
+  };
+  try {
+    instance.start();
+    button.setAttribute('aria-pressed','true');
+    button.textContent='Stop listening';
+  } catch (error) {
+    recognition = null;
+    throw error;
+  }
+}
+function showQueuedMatch() {
+  if (dialog.open || !matchQueue.length) return;
+  const id = matchQueue.shift();
+  matchDetails(requests.find(request=>request.id===id));
 }
 document.addEventListener('click',async e=>{
   const btn=e.target.closest('button');
@@ -427,6 +572,17 @@ document.addEventListener('click',async e=>{
     if(d.route){if(d.route==='requests' && requests.some(r=>r.owner===user?.uid && r.status==='pending'))requestTab='received';go(d.route);}
     if(d.filter){category=d.filter;results();$('chips').querySelector('[aria-pressed=true]')?.focus();}
     if(d.tab){requestTab=d.tab;myRequests();loadMatchedPhones();}
+    if (d.layout) {browseLayout=d.layout;results();}
+    if (d.chat) pickupChat(requests.find(request=>request.id===d.chat));
+    if (d.collected) {
+      const item=requests.find(request=>request.id===d.collected);
+      if (item && item.owner===user?.uid) form('Confirm collection',
+        '<p class="muted">Confirm that '+escape(item.title)+' has been handed to the requester.</p>',
+        'Mark collected',async()=>{await data.completePickup(item);dialog.close();toast('Pickup marked as collected.');});
+    }
+    if (d.match) matchDetails(requests.find(request=>request.id===d.match));
+    if (d.action==='voice') startVoice(btn);
+    if (d.action==='view-pickup') {dialog.close();requestTab='sent';go('requests');}
     if(d.item)details(find(d.item));
     if(d.request)requestPickup(find(d.request));
     if(d.auth)account(d.auth);
@@ -473,9 +629,25 @@ document.addEventListener('click',async e=>{
   }catch(err){toast(fail(err));}
 });
 dialog.addEventListener('cancel',()=>{afterSignIn=null;});
+dialog.addEventListener('close',()=>{closeChatSubscription();showQueuedMatch();});
 document.addEventListener('error',e=>{if(e.target instanceof HTMLImageElement)e.target.remove();},true);
 window.addEventListener('hashchange',navigate);
 navigate();
 navigator.permissions?.query({name:'geolocation'}).then(permission=>{if(permission.state==='granted')locate();}).catch(()=>{});
-data.start((l,r)=>{listings=l;requests=r;data.expireListings(l);render();},who=>{user=who;profile=null;if(who&&!data.isDemo)data.getProfile().then(p=>{if(user?.uid===who.uid)profile=p;}).catch(err=>toast(fail(err)));render();},err=>toast(fail(err)));
+data.start((l,r)=>{
+  const pending = new Set(requests.filter(request=>request.status==='pending' && request.buyer===user?.uid).map(request=>request.id));
+  for (const request of r) {
+    if (request.status==='accepted' && pending.has(request.id)) matchQueue.push(request.id);
+  }
+  listings=l;
+  requests=r;
+  if (chatRequestId) {
+    const updated = r.find(request => request.id === chatRequestId);
+    if (!updated || !['accepted','collected'].includes(updated.status)) dialog.close();
+    else if (updated.status === 'collected' && $('modal').querySelector('.pickup-chat form')) pickupChat(updated);
+  }
+  data.expireListings(l);
+  render();
+  showQueuedMatch();
+},who=>{user=who;profile=null;if(who&&!data.isDemo)data.getProfile().then(p=>{if(user?.uid===who.uid)profile=p;}).catch(err=>toast(fail(err)));render();},err=>toast(fail(err)));
 setInterval(()=>{data.expireListings(listings);if(!dialog.open)render();},15000);
