@@ -142,7 +142,7 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
 
     showPhoto();
     if (item.photoCount || item.photos?.length) {
-      const key = item.id + ':' + item.photoCount;
+      const key = item.id + ':' + (item.updatedAt||0) + ':' + item.photoCount;
       if (!photosById.has(key)) {
         photosById.set(key, getPhotos(item).catch(() => {
           photosById.delete(key);

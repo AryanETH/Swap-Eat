@@ -14,7 +14,7 @@ service cloud.firestore {
     }
     function validListing(d) {
       return d.keys().hasOnly(['title','category','mode','provider','area','servings',
-          'price','pickup','pickupAt','ingredients','owner','status','createdAt','providerName','location','photoCount','unit','diet','publicPhone']) &&
+          'price','pickup','pickupAt','ingredients','owner','status','createdAt','providerName','location','photoCount','unit','diet','publicPhone','updatedAt']) &&
         d.title is string && d.title.size() > 0 && d.title.size() <= 70 &&
         d.category in ['Meals','Bakery','Produce'] &&
         d.mode in ['Share','Swap','Deal'] &&
@@ -32,11 +32,13 @@ service cloud.firestore {
         d.photoCount is int && d.photoCount >= 0 && d.photoCount <= 3 &&
         d.pickup is string && d.pickup.size() == 24 && d.pickupAt is int &&
         d.ingredients is string && d.ingredients.size() <= 400 &&
+        (!('updatedAt' in d) || d.updatedAt is int) &&
         d.createdAt is int && d.owner == request.auth.uid && active(d);
     }
     match /profiles/{uid} {
       allow read, write: if signedIn() && request.auth.uid == uid &&
-        (request.method == 'get' || (request.resource.data.keys().hasOnly(['name','phone','provider','providerName']) &&
+        (request.method == 'get' || (request.resource.data.keys().hasOnly(['name','phone','provider','providerName','showPublicPhone']) &&
+          (!('showPublicPhone' in request.resource.data) || request.resource.data.showPublicPhone is bool) &&
           (!('provider' in request.resource.data) || request.resource.data.provider in ['Community','Kitchen','Restaurant','Café','Store']) &&
           (!('providerName' in request.resource.data) || (request.resource.data.providerName is string &&
             request.resource.data.providerName.size() > 0 && request.resource.data.providerName.size() <= 60)) &&
@@ -49,7 +51,9 @@ service cloud.firestore {
       }
       match /media/photos {
         allow read: if true;
-        allow create: if signedIn() && !exists(listingPath(listingId)) &&
+        allow create, update: if signedIn() &&
+          (!exists(listingPath(listingId)) || active(get(listingPath(listingId)).data)) &&
+          active(getAfter(listingPath(listingId)).data) &&
           getAfter(listingPath(listingId)).data.owner == request.auth.uid &&
           request.resource.data.keys().hasOnly(['photos']) &&
           request.resource.data.photos is list &&
@@ -63,6 +67,12 @@ service cloud.firestore {
       allow create: if signedIn() && validListing(request.resource.data) &&
         (request.resource.data.photoCount == 0 ||
           existsAfter(/databases/$(database)/documents/listings/$(listingId)/media/photos));
+      allow update: if signedIn() && resource.data.owner == request.auth.uid &&
+        active(resource.data) && validListing(request.resource.data) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        (request.resource.data.photoCount == resource.data.photoCount ||
+          (request.resource.data.photoCount > 0 &&
+            getAfter(/databases/$(database)/documents/listings/$(listingId)/media/photos).data.photos.size() == request.resource.data.photoCount));
       allow update: if resource.data.status in ['available','reserved'] &&
         resource.data.pickupAt <= request.time.toMillis() &&
         request.resource.data.status == 'expired' &&
@@ -127,7 +137,8 @@ service cloud.firestore {
       allow create: if signedIn() && validRequest(id, request.resource.data,
         get(listingPath(request.resource.data.listing)).data);
       allow update: if signedIn() && (resource.data.status == 'pending' || (resource.data.status == 'accepted' && request.auth.uid == resource.data.owner && request.resource.data.status == 'declined')) &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','pickupNote']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+          request.resource.data.status == 'accepted' ? ['status','pickupNote','title','pickup'] : ['status','pickupNote']) &&
         request.resource.data.pickupNote is string && request.resource.data.pickupNote.size() <= 350 && (
           (request.resource.data.status == 'cancelled' && request.auth.uid == resource.data.buyer &&
             request.resource.data.pickupNote == '') ||
@@ -135,6 +146,8 @@ service cloud.firestore {
             request.resource.data.pickupNote == '') ||
           (request.resource.data.status == 'accepted' && request.auth.uid == resource.data.owner &&
             request.resource.data.pickupNote.size() > 0 &&
+            request.resource.data.title == getAfter(listingPath(resource.data.listing)).data.title &&
+            request.resource.data.pickup == getAfter(listingPath(resource.data.listing)).data.pickup &&
             getAfter(listingPath(resource.data.listing)).data.status == 'reserved' &&
             getAfter(listingPath(resource.data.listing)).data.acceptedRequest == id)
         );

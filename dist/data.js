@@ -126,6 +126,29 @@ export async function publish(values){
   cache.listings.unshift({...entry,id:crypto.randomUUID()});
   demoSave();
 }
+export async function updateListing(id,details,photos) {
+  function edited(original) {
+    if (!original || original.owner!==currentUser.uid || original.status!=='available' || Date.parse(original.pickup)<=Date.now())
+      throw new Error('Only your available listings can be edited. Repost an expired listing.');
+    return {...details,owner:original.owner,status:original.status,createdAt:original.createdAt,updatedAt:Date.now(),
+      photoCount:photos?photos.length:original.photoCount||0};
+  }
+  if (isDemo) {
+    const index=cache.listings.findIndex(item=>item.id===id);
+    const original=cache.listings[index];
+    const entry=edited(original);
+    cache.listings[index]={...entry,id,photos:photos||original.photos||[],...(photos?{}:{photo:original.photo})};
+    demoSave();
+    return;
+  }
+  return F.runTransaction(db,async tx=>{
+    const listingRef=ref('listings',id);
+    const snapshot=await tx.get(listingRef);
+    const entry=edited(snapshot.exists()?snapshot.data():null);
+    tx.set(listingRef,entry);
+    if (photos?.length) tx.set(F.doc(listingRef,'media','photos'),{photos});
+  });
+}
 export async function getPhotos(item){
   if(isDemo || !item.photoCount) return item.photos || [];
   const snapshot=await F.getDoc(F.doc(ref('listings',item.id),'media','photos'));
@@ -159,7 +182,12 @@ export async function respond(item,status,pickupNote='',ownerPhone=''){
   }
   const update={status,pickupNote};
   if(isDemo){
-    if(status==='accepted') cache.listings.find(l=>l.id===item.listing).status='reserved';
+    if(status==='accepted'){
+      const listing=cache.listings.find(l=>l.id===item.listing);
+      listing.status='reserved';
+      update.title=listing.title;
+      update.pickup=listing.pickup;
+    }
     Object.assign(cache.requests.find(r=>r.id===item.id),update);
     demoSave();
     return;
@@ -175,6 +203,8 @@ export async function respond(item,status,pickupNote='',ownerPhone=''){
          Date.parse(listingSnap.data().pickup)<=Date.now()) throw new Error('This listing is no longer available.');
       tx.update(listingRef,{status:'reserved',acceptedRequest:item.id});
       tx.set(F.doc(requestRef,'contacts',currentUser.uid),{phone:ownerPhone});
+      update.title=listingSnap.data().title;
+      update.pickup=listingSnap.data().pickup;
     }
     tx.update(requestRef,update);
   });

@@ -53,9 +53,23 @@ export async function encodePhotos(files){
   }));
 }
 
+export function localDateTime(time) {
+  const value=new Date(time);
+  return new Date(value.getTime()-value.getTimezoneOffset()*60000).toISOString().slice(0,16);
+}
 export function defaultPickupDeadline(now=Date.now()) {
-  const expiry=new Date(now+2*60*60*1000);
-  return new Date(expiry.getTime()-expiry.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  return localDateTime(now+2*60*60*1000);
+}
+
+export function parsePickupCoordinates(value) {
+  let text=value.trim();
+  try {text=decodeURIComponent(text);} catch {}
+  const number='([+-]?[0-9]+(?:[.][0-9]+)?)';
+  const pair=number+' *, *'+number;
+  const marked=text.match(new RegExp('!3d'+number+'!4d'+number));
+  const match=marked||text.match(new RegExp('(?:^|@|[?&](?:q|ll|query|destination)=)'+pair+'(?=$|[,&/#?])'));
+  const point=match&&{lat:Number(match[1]),lng:Number(match[2])};
+  return validPoint(point)?point:null;
 }
 
 export function directionsUrl(point) {
