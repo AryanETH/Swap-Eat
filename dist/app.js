@@ -19,6 +19,9 @@ const paths={
   leaf:'M20 4c-8 0-13 3-13 9a4 4 0 0 0 4 4c6 0 9-5 9-13ZM4 20l9-9',
   plate:'M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm3 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   store:'M3 9l2-5h14l2 5v3H3V9Zm2 3v8h14v-8M9 20v-5h6v5',
+  filter:'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-5 2v4',
+  sort:'M8 4v16m-3-3 3 3 3-3m4-13h5m-5 5h4m-4 5h2',
+  mic:'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM6 11v1a6 6 0 0 0 12 0v-1m-6 7v3m-3 0h6',
   phone:'M6 3h4l2 5-3 2c1 2 3 4 5 5l2-3 5 2v4c0 2-2 3-4 3C9 20 4 15 3 7c0-2 1-4 3-4Z',
   camera:'M4 7h4l2-2h4l2 2h4v12H4ZM15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
   locate:'M12 2v4m0 12v4M2 12h4m12 0h4M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z'
@@ -246,7 +249,7 @@ async function prefillPickupAddress(point,status) {
 function dietBadge(diet){
   const variant=diet==='Veg'?'veg':diet==='Non-veg'?'nonveg':'unknown';
   const label=variant==='unknown'?'Diet not specified':diet;
-  return '<span class="diet-badge diet-'+variant+'">'+icon(variant==='veg'?'leaf':'plate')+escape(label)+'</span>';
+  return '<span class="diet-badge diet-'+variant+'"><span class="diet-symbol" aria-hidden="true"></span>'+escape(label)+'</span>';
 }
 function mapDirections(item,styling=''){
   const url=directionsUrl(item?.location);
@@ -267,6 +270,8 @@ const money=(item)=>item.mode==='Deal'?'₹'+item.price:modeText[item.mode];
 let browseLayout = 'swipe';
 let maxPrice = '';
 let dietFilter = '';
+let offerFilter = '';
+const sortLabels={new:'Newest',near:'Nearest',soon:'Pickup soon',price:'Lowest price'};
 let recognition;
 const matchQueue = [];
 let stopChat;
@@ -313,32 +318,76 @@ function dashboardCategoryPicker(){
 function dashboard(){
   const explore=view==='dashboard';
   $('main').innerHTML='<section id="market"'+(explore?' class="discover-market"':'')+'><div class="section-head"><h1>'+(view==='home'?'Food near you':'Explore nearby food')+'</h1><span id="count" class="count"></span>'+(data.isDemo?'<button class="chip demo" data-action="demo">Demo mode</button>':'')+'</div>'+
-  '<div class="filters"><label class="search">'+icon('search')+'<input type="search" id="search" aria-label="Search listings" placeholder="Search food or area"></label></div>'+
-  '<div class="market-switch" aria-label="Browse layout"><button data-layout="swipe">Swipe</button><button data-layout="grid">Grid</button></div>'+
-  '<details class="market-filter-panel"><summary>Filters and sort</summary><div class="market-filter-body"><div class="market-setting">'+
-  '<label>Sort by <select id="sort" aria-label="Sort listings"><option value="new">Newest</option><option value="soon">Pickup soon</option><option value="near">Nearest</option><option value="price">Lowest price</option></select></label>'+
-  '<label>Food type <select id="dietFilter"><option value="">Any food type</option>'+options(diets)+'</select></label>'+
-  '<label>Deal budget <select id="budget"><option value="">Any price</option><option value="50">Under ₹50</option><option value="100">Under ₹100</option><option value="200">Under ₹200</option></select></label>'+
-  ((window.SpeechRecognition || window.webkitSpeechRecognition)?'<button type="button" class="chip" data-action="voice" aria-pressed="false">Voice search</button>':'')+'</div>'+
-  '<div class="chips"><button class="chip" data-action="choose-location" id="marketLocation"></button><button class="chip" data-action="map" id="mapToggle"></button></div><div class="chips" id="chips"></div></div></details>'+
+  '<div class="browse-search"><label class="search">'+icon('search')+'<input type="search" id="search" aria-label="Search listings" placeholder="Search food or area"></label>'+
+  ((window.SpeechRecognition||window.webkitSpeechRecognition)?'<button class="chip voice-button" data-action="voice" aria-label="Voice search" aria-pressed="false">'+icon('mic')+'</button>':'')+
+  '<button class="veg-switch" type="button" data-action="veg-only" role="switch" aria-checked="false" aria-label="Veg only">'+
+  '<span class="diet-symbol" aria-hidden="true"></span><span>Veg only</span><span class="veg-track" aria-hidden="true"></span></button></div>'+
+  '<div class="browse-actions"><div class="market-switch" aria-label="Browse layout"><button data-layout="swipe">Swipe</button><button data-layout="grid">Grid</button></div>'+
+  '<button class="chip browse-filter" data-action="filters" id="filterButton" aria-haspopup="dialog">'+icon('filter')+' Filters</button>'+
+  '<button class="chip" data-action="sort-sheet" id="quickSort" aria-haspopup="dialog">'+icon('sort')+' Sort by</button></div>'+
+  '<div class="chips browse-location"><button class="chip" data-action="choose-location" id="marketLocation"></button>'+
+  '<button class="chip" data-action="map" id="mapToggle"></button></div>'+
   '<div id="liveMap" class="map" aria-label="Live food pickup map"></div>'+(explore?dashboardCategoryPicker():'')+'<div id="results"></div></section>';
   $('search').value=search;
   $('search').oninput=e=>{search=e.target.value;results();};
-  $('sort').value=sort;
-  $('sort').onchange=e=>{sort=e.target.value;results();};
-  $('dietFilter').value=dietFilter;
-  $('dietFilter').onchange=event=>{dietFilter=event.target.value;results();};
-  $('budget').value=maxPrice;
-  $('budget').onchange=event=>{maxPrice=event.target.value;results();};
   results();
 }
-function results(){
-  let items=listings.filter(item=>Date.parse(item.pickup)>Date.now() && ['available','reserved'].includes(item.status)
+function listMatches(filters){
+  const term=search.trim().toLowerCase();
+  return listings.filter(item=>Date.parse(item.pickup)>Date.now() && ['available','reserved'].includes(item.status)
     && nearbyListing(item)
-    && (category==='All'||category===item.category||category===item.mode)
-    && (!dietFilter || dietFilter===item.diet)
-    && (!maxPrice || item.mode!=='Deal' || Number(item.price)<Number(maxPrice))
-    && [item.title,item.area,item.provider,item.ingredients].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+    && (filters.category==='All'||filters.category===item.category)
+    && (!filters.offer||filters.offer===item.mode)
+    && (!filters.diet||filters.diet===item.diet)
+    && (!filters.budget||item.mode!=='Deal'||Number(item.price)<Number(filters.budget))
+    && [item.title,item.area,item.provider,item.providerName,item.ingredients].join(' ').toLowerCase().includes(term));
+}
+function browseFilters(){
+  return {category,offer:offerFilter,diet:dietFilter,budget:maxPrice,order:sort};
+}
+function filterActive(value){
+  return value==='All'?category==='All'&&!offerFilter:modes.includes(value)?offerFilter===value:category===value;
+}
+function openFilters(focusSort=false){
+  const current=browseFilters();
+  const budgetLabels=[['','Any price'],['50','Under ₹50'],['100','Under ₹100'],['200','Under ₹200']];
+  const dietOptions=[['','Any'],['Veg','Veg'],['Non-veg','Non-veg']];
+  modal('Filters and sorting','<form id="browseFilterForm" class="filter-sheet-form">'+
+    '<div class="filter-options">'+
+      '<section class="filter-group"><label for="filterOrder">Sort by</label><select id="filterOrder" name="order">'+
+      Object.entries(sortLabels).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('')+'</select></section>'+
+      '<fieldset class="filter-group filter-diet"><legend>Food type</legend><div class="diet-options">'+
+      dietOptions.map(([key,label])=>'<label class="filter-choice"><input type="radio" name="diet" value="'+key+'">'+
+      (key?dietBadge(key):label)+'</label>').join('')+'</div></fieldset>'+
+      '<section class="filter-group filter-pair"><label>Category<select name="category">'+options(['All',...categories])+'</select></label>'+
+      '<label>Offer type<select name="offer"><option value="">Any offer</option><option value="Share">Free share</option><option value="Swap">Swap</option><option value="Deal">Deal</option></select></label></section>'+
+      '<section class="filter-group"><label>Deal budget<select name="budget">'+budgetLabels.map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('')+'</select></label></section>'+
+    '</div><div class="filter-footer"><button type="button" class="secondary" id="clearFilters">Clear all</button><button class="primary" type="submit" id="applyBrowseFilters">Show results</button></div></form>');
+  const sheet=$('browseFilterForm');
+  const defaults={category:'All',offer:'',diet:'',budget:'',order:'new'};
+  const updateCount=()=>{
+    const matches=listMatches(Object.fromEntries(new FormData(sheet))).length;
+    $('applyBrowseFilters').textContent=position?'Show '+matches+' '+(matches===1?'result':'results'):'Show results';
+  };
+  const setFields=values=>{
+    Object.entries(values).forEach(([key,value])=>{sheet.elements[key].value=value;});
+    updateCount();
+  };
+  setFields(current);
+  sheet.onchange=updateCount;
+  $('clearFilters').onclick=()=>setFields(defaults);
+  sheet.onsubmit=event=>{
+    event.preventDefault();
+    const next=Object.fromEntries(new FormData(sheet));
+    category=next.category;offerFilter=next.offer;dietFilter=next.diet;maxPrice=next.budget;sort=next.order;
+    dialog.close();
+    results();
+  };
+  if(focusSort)$('filterOrder').focus();
+}
+function results(){
+  const filters=browseFilters();
+  const items=listMatches(filters);
   const comparisons={new:(a,b)=>b.createdAt-a.createdAt,soon:(a,b)=>Date.parse(a.pickup)-Date.parse(b.pickup),price:(a,b)=>a.price-b.price,near:(a,b)=>distance(position,a.location)-distance(position,b.location)};
   items.sort(comparisons[sort]);
   const mapEl=$('liveMap');
@@ -348,13 +397,14 @@ function results(){
   $('mapToggle').setAttribute('aria-pressed',String(showMap));
   $('marketLocation').textContent=position?'Within 3 km · '+locationLabel():'Set pickup search location';
   if(showMap && position && window.L) renderMap(items,mapEl);
-  const chips=$('chips');
-  if (chips && !chips.children.length) {
-    chips.innerHTML=['All',...categories,...modes].map(x=>'<button class="chip" data-filter="'+x+'">'+x+'</button>').join('');
-  }
   $('market').querySelectorAll('[data-filter]').forEach(button=>{
-    button.setAttribute('aria-pressed',String(button.dataset.filter===category));
+    button.setAttribute('aria-pressed',String(filterActive(button.dataset.filter)));
   });
+  $('market').querySelector('[data-action="veg-only"]').setAttribute('aria-checked',String(dietFilter==='Veg'));
+  const activeFilters=Number(category!=='All')+Number(Boolean(offerFilter))+Number(Boolean(dietFilter))+Number(Boolean(maxPrice));
+  $('filterButton').innerHTML=icon('filter')+' Filters'+(activeFilters?' <span class="active-filter-count">'+activeFilters+'</span>':'');
+  $('quickSort').innerHTML=icon('sort')+' '+(sort==='new'?'Sort by':sortLabels[sort]);
+  $('quickSort').setAttribute('aria-label','Sort by: '+sortLabels[sort]);
   $('count').textContent=items.length+' '+(items.length===1?'listing':'listings');
   document.querySelectorAll('[data-layout]').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.layout === browseLayout));
@@ -394,9 +444,9 @@ function pickupCard(item,explore) {
   }
   const status=item.status==='reserved'?'Already requested':money(item);
   return '<article class="card dashboard-card"><button class="card-open" data-item="'+escape(item.id)+'">'+media(item)+
-    '<span class="card-body"><strong class="dashboard-card-title">'+escape(item.title)+'</strong>'+
+    '<span class="card-body">'+dietBadge(item.diet)+'<strong class="dashboard-card-title">'+escape(item.title)+'</strong>'+
     '<span class="dashboard-card-place"><span>'+escape(item.providerName||item.provider)+' · '+escape(item.area)+'</span><strong>'+km+'</strong></span>'+
-    '<span class="dashboard-card-meta">'+dietBadge(item.diet)+'<strong class="pickup-offer">'+escape(status)+'</strong></span>'+
+    '<span class="dashboard-card-meta"><strong class="pickup-offer">'+escape(status)+'</strong></span>'+
     listingExpiry(item)+'</span></button>'+mapDirections(item,'card-directions')+publicContact(item,'card-contact')+'</article>';
 }
 function renderPickupGrid(output,items){
@@ -629,6 +679,7 @@ function go(route){if(location.hash==='#'+route) navigate();else location.hash=r
 function modal(title,html){
   closeChatSubscription();
   dialog.classList.toggle('listing-dialog',title==='List food');
+  dialog.classList.toggle('filter-dialog',title==='Filters and sorting');
   picker?.remove();
   picker=null;
   $('modal').innerHTML='<div class="modal-head"><h2>'+escape(title)+'</h2><button class="close" data-action="close" aria-label="Close">×</button></div>'+html;
@@ -834,7 +885,7 @@ function startVoice(button) {
   recognition = instance;
   instance.lang = 'en-IN';
   instance.onresult = event => {
-    if (view !== 'dashboard' || !$('search')) return;
+    if (!browseView() || !$('search')) return;
     search = event.results[0][0].transcript;
     $('search').value = search;
     results();
@@ -843,12 +894,12 @@ function startVoice(button) {
   instance.onend = () => {
     recognition = null;
     button.setAttribute('aria-pressed','false');
-    button.textContent='Voice search';
+    button.setAttribute('aria-label','Voice search');
   };
   try {
     instance.start();
     button.setAttribute('aria-pressed','true');
-    button.textContent='Stop listening';
+    button.setAttribute('aria-label','Stop listening');
   } catch (error) {
     recognition = null;
     throw error;
@@ -871,7 +922,14 @@ document.addEventListener('click',async e=>{
     if(d.action==='address-location') useDevicePin('addressStatus',setAddressPin);
     if(d.action==='detect-location'){if(dialog.open)dialog.close();locate();}
     if(d.route){if(d.route==='requests' && requests.some(r=>r.owner===user?.uid && r.status==='pending'))requestTab='received';go(d.route);}
-    if(d.filter){category=d.filter;results();}
+    if(d.filter){
+      if(d.filter==='All'){category='All';offerFilter='';}
+      else if(modes.includes(d.filter)) offerFilter=offerFilter===d.filter?'':d.filter;
+      else category=category===d.filter?'All':d.filter;
+      results();
+    }
+    if(d.action==='veg-only'){dietFilter=dietFilter==='Veg'?'':'Veg';results();}
+    if(d.action==='filters'||d.action==='sort-sheet') openFilters(d.action==='sort-sheet');
     if(d.tab){requestTab=d.tab;myRequests();loadMatchedPhones();}
     if (d.layout) {browseLayout=d.layout;results();}
     if (d.chat) pickupChat(requests.find(request=>request.id===d.chat));
