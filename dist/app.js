@@ -1,6 +1,6 @@
 import * as data from './data.js?v=welcome-1';
 import {bindAddressSuggestions,lookupPlaceName} from './address-search.js?v=welcome-1';
-import {mountWelcome} from './welcome.js?v=food-handoff-1';
+import {mountWelcome} from './welcome.js?v=mobile-requests-1';
 import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
 import {impactSource,landfillImpactMg,listedFoodGrams} from './impact.js?v=impact-1';
 import {createMap,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=provider-1';
@@ -364,7 +364,18 @@ function toast(message){clearTimeout(toastTimer);$('toast').textContent=message;
 function fail(e){
   return ({'auth/invalid-credential':'Email or password is incorrect.','auth/email-already-in-use':'An account already uses this email.','auth/weak-password':'Use a password with at least six characters.','auth/network-request-failed':'Connection failed. Try again.','permission-denied':'This action is unavailable or has already been completed.'}[e.code]) || (e.code?'Connection or service error. Try again.':e.message);
 }
-const thumbnailSources=new Map();
+const listingPhotoRequests=new Map();
+const listingPhotoPattern=/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+function loadListingPhotos(item){
+  const key=item.id+':'+(item.updatedAt||0);
+  if(!listingPhotoRequests.has(key)){
+    listingPhotoRequests.set(key,data.getPhotos(item).then(photos=>Array.isArray(photos)?photos:[]).catch(()=>{
+      listingPhotoRequests.delete(key);
+      return [];
+    }));
+  }
+  return listingPhotoRequests.get(key);
+}
 function media(item,extra=''){
   const photo=/^[\d-]+[a-f\d-]*$/i.test(item.photo||'')?'https://images.unsplash.com/photo-'+item.photo+'?auto=format&fit=crop&w=720&q=82':'';
   const pending=!extra && (photo || item.photoCount);
@@ -598,16 +609,9 @@ function renderPickupGrid(output,items){
     };
     const existing=target.querySelector('img');
     if(existing){watch(existing);return;}
-    const mediaKey=item.id+':'+(item.updatedAt||0);
-    if(!thumbnailSources.has(mediaKey)){
-      thumbnailSources.set(mediaKey,data.getPhotos(item).catch(()=>{
-        thumbnailSources.delete(mediaKey);
-        return [];
-      }));
-    }
-    thumbnailSources.get(mediaKey).then(photos=>{
+    loadListingPhotos(item).then(photos=>{
       if(!target.isConnected)return;
-      if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photos[0]||'')){stop();return;}
+      if(!listingPhotoPattern.test(photos[0]||'')){stop();return;}
       const img=new Image();
       img.alt='';
       watch(img);
@@ -714,23 +718,53 @@ function pickupProgress(status) {
 function renderSaved() {
   discovery.collection($('main'), listings, user, requests, media, nearbyListing);
 }
+function renderRequestPhotos(main){
+  for(const gallery of main.querySelectorAll('[data-request-listing]')){
+    const listing=find(gallery.dataset.requestListing);
+    if(!listing?.photoCount&&!listing?.photos?.length)continue;
+    loadListingPhotos(listing).then(photos=>{
+      if(!gallery.isConnected)return;
+      const images=photos.filter(photo=>listingPhotoPattern.test(photo)).map((photo,index)=>{
+        const image=new Image();
+        image.alt=listing.title+' photo '+(index+1);
+        image.loading='lazy';
+        image.decoding='async';
+        image.src=photo;
+        return image;
+      });
+      if(images.length)gallery.replaceChildren(...images);
+    });
+  }
+}
 function myRequests(){
+  const main=$('main');
   const received=requestTab==='received';
   const items=user?requests.filter(r=>r[received?'owner':'buyer']===user.uid).sort((a,b)=>b.createdAt-a.createdAt):[];
-  $('main').innerHTML=rowTitle('Requests')+(!user?noAccount():'<div class="chips">'+['sent','received'].map(x=>'<button class="chip" aria-pressed="'+(requestTab===x)+'" data-tab="'+x+'">'+(x==='sent'?'Sent':'Received')+'</button>').join('')+'</div>'+
+  main.innerHTML=rowTitle('Requests')+(!user?noAccount():'<div class="chips">'+['sent','received'].map(x=>'<button class="chip" aria-pressed="'+(requestTab===x)+'" data-tab="'+x+'">'+(x==='sent'?'Sent':'Received')+'</button>').join('')+'</div>'+
   (items.length?items.map(r=>{
     const listing=find(r.listing);
     const closed=r.status==='pending' && !available(listing);
     const status=closed?'Unavailable':labels[r.status];
     const id=escape(r.id);
-    return '<div class="row"><div><strong>'+escape(r.status==='pending'&&listing?listing.title:r.title)+'</strong><p class="muted">'+date(r.status==='pending'&&listing?listing.pickup:r.pickup)+'</p>'+(r.message?'<p>'+escape(r.message)+'</p>':'')+pickupProgress(closed?'unavailable':r.status)+pickupDetails(r)+(r.status==='accepted'?'<p class="match-phone" data-request-phone="'+escape(r.id)+'">Loading contact…</p>':'')+'</div><div class="actions"><span class="badge">'+status+'</span>'+
+    const quantity=listing?.servings>0?listing.servings+' '+(listing.unit||'servings'):'';
+    const summary=listing?[listing.area,quantity,money(listing)].filter(Boolean).join(' · '):'';
+    return '<article class="row request-card'+(listing?' with-photos':'')+'">'+
+      (listing?'<div class="request-photos" data-request-listing="'+escape(listing.id)+'">'+media(listing,'request-photo')+'</div>':'')+
+      '<div class="request-card-body"><strong>'+escape(r.status==='pending'&&listing?listing.title:r.title)+'</strong>'+
+      (summary?'<p class="muted">'+escape(summary)+'</p>':'')+
+      '<p class="muted">Pickup by '+date(r.status==='pending'&&listing?listing.pickup:r.pickup)+'</p>'+
+      (r.message&&r.message.trim()!==r.pickupNote?.trim()?'<p>'+escape(r.message)+'</p>':'')+
+      pickupProgress(closed?'unavailable':r.status)+pickupDetails(r)+
+      (r.status==='accepted'?'<p class="match-phone muted" data-request-phone="'+id+'">Loading contact…</p>':'')+
+      '<div class="actions"><span class="badge">'+status+'</span>'+
     (['accepted','collected'].includes(r.status)?'<button class="secondary" data-chat="'+id+'">Pickup chat</button>':'')+
     (!data.isDemo&&r.status==='collected'&&!received&&['Swap','Deal'].includes(listing?.mode)?
       '<button class="secondary" data-rate-pickup="'+id+'">Rate pickup</button>':'')+
     (r.status==='accepted' && received?'<button class="primary" data-collected="'+id+'">Mark collected</button>':'')+
     (r.status==='accepted' && !received?'<button class="primary" data-pickup-code="'+id+'">Get pickup code</button><button class="secondary" data-match="'+id+'">View pickup</button>'+mapDirections(listing,'secondary'):'')+
-    (r.status==='accepted' && received?'<button class="secondary" data-release="'+id+'">Reopen listing</button>':'')+(r.status==='pending'?(received?(!closed?'<button class="primary" data-accept="'+id+'">Accept</button>':'')+'<button class="secondary" data-response="declined" data-id="'+id+'">Decline</button>':'<button class="secondary" data-response="cancelled" data-id="'+id+'">Cancel</button>'):'')+'</div></div>';
+    (r.status==='accepted' && received?'<button class="secondary" data-release="'+id+'">Reopen listing</button>':'')+(r.status==='pending'?(received?(!closed?'<button class="primary" data-accept="'+id+'">Accept</button>':'')+'<button class="secondary" data-response="declined" data-id="'+id+'">Decline</button>':'<button class="secondary" data-response="cancelled" data-id="'+id+'">Cancel</button>'):'')+'</div></div></article>';
   }).join(''):'<div class="empty">No '+requestTab+' requests.</div>'));
+  renderRequestPhotos(main);
 }
 function closeChatSubscription() {
   stopChat?.();
@@ -782,15 +816,16 @@ function loadMatchedPhones(){
   document.querySelectorAll('[data-request-phone]').forEach(node=>{
     const item=requests.find(r=>r.id===node.dataset.requestPhone);
     if(!item)return;
-    data.matchedPhone(item).then(phone=>{
+    const publicPhone=item.buyer===user?.uid?find(item.listing)?.publicPhone:null;
+    data.matchedPhone(item).catch(()=>null).then(phone=>{
       if (!node.isConnected) return;
-      const digits = phone?.replace(/[^+0-9]/g,'');
-      if (!digits || !/^\+?\d{7,20}$/.test(digits)) {node.textContent='Contact unavailable';return;}
+      const contact=[phone,publicPhone].find(value=>typeof value==='string'&&/^\+?\d{7,20}$/.test(value.replace(/[^+0-9]/g,'')));
+      if(!contact){node.textContent='Phone number unavailable';return;}
       const link = document.createElement('a');
-      link.href='tel:'+digits;
-      link.textContent='Call '+phone;
+      link.href='tel:'+contact.replace(/[^+0-9]/g,'');
+      link.textContent='Call '+contact;
       node.replaceChildren(link);
-    }).catch(()=>{if(node.isConnected)node.textContent='Contact unavailable';});
+    });
   });
 }
 function ratePickup(item){
