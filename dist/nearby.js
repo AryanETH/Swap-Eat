@@ -52,3 +52,16 @@ export async function encodePhotos(files){
     }finally{ URL.revokeObjectURL(url); }
   }));
 }
+
+export function defaultPickupDeadline(now=Date.now()) {
+  const expiry=new Date(now+2*60*60*1000);
+  return new Date(expiry.getTime()-expiry.getTimezoneOffset()*60000).toISOString().slice(0,16);
+}
+
+export function directionsUrl(point) {
+  if (!validPoint(point)) return '';
+  const url=new URL('https://www.google.com/maps/dir/');
+  url.searchParams.set('api','1');
+  url.searchParams.set('destination',point.lat+','+point.lng);
+  return url.href;
+}
