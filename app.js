@@ -1,6 +1,6 @@
-import * as data from './data.js?v=map-contact-1';
-import {createMap,distance,encodePhotos,inPickupRange,validPoint,pickupRadiusKm,defaultPickupDeadline,directionsUrl,lookupDeviceAddress} from './nearby.js?v=map-contact-1';
-import {createDiscovery} from './discovery.js?v=photo-deck-1';
+import * as data from './data.js?v=listing-edit-1';
+import {createMap,distance,encodePhotos,inPickupRange,validPoint,pickupRadiusKm,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,lookupDeviceAddress} from './nearby.js?v=listing-edit-1';
+import {createDiscovery} from './discovery.js?v=listing-edit-1';
 
 const paths={
   swap:'M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4',
@@ -121,6 +121,14 @@ function locate(){
     if (attempt!==locationAttempt) return;
     const point={lat:coords.latitude,lng:coords.longitude};
     if (!validPoint(point)) return;
+    if (coords.accuracy>300) {
+      if (!position) {
+        stopLocationWatch();
+        locationError='Your computer only found an approximate spot. Choose the exact point on the map.';
+        render();
+      }
+      return;
+    }
     locating=false;
     const usedSavedAddress=Boolean(selectedAddressId);
     selectedAddressId=null;
@@ -161,12 +169,11 @@ function openLocation(){
 }
 
 function addAddress(){
-  if (!window.L){toast('The map did not load. You can still use live GPS.');return;}
   placeDraft=null;
   addressMarker=null;
   form('Choose pickup search location','<label>Location label <span class="muted">(optional)</span><input name="label" type="text" maxlength="90" placeholder="e.g. Home, New Market"></label>'+
     '<p class="muted">Pinch with two fingers or use + and − to zoom. Tap to place a pin, then drag it to adjust.</p>'+
-    '<div id="addressMap" class="map picker" aria-label="Choose a saved address on the map"></div>'+
+    '<div id="addressMap" class="map picker" aria-label="Choose a saved address on the map"></div>'+coordinatePicker('browse-coordinates')+
     '<button type="button" class="secondary" data-action="address-location">'+icon('locate')+' Pin my current location</button>'+
     '<p id="addressStatus" role="status" class="muted">No address pin selected.</p>',
     'Use map pin',async values=>{
@@ -176,6 +183,10 @@ function addAddress(){
       savedAddresses.push(entry);
       chooseAddress(entry);
     },'<button type="button" class="secondary" data-action="choose-location">Back to locations</button>');
+  if (!window.L) {
+    $('addressStatus').textContent='The map did not load. You can still enter exact coordinates.';
+    return;
+  }
   picker=createMap($('addressMap'),position||worldCenter,position?15:2);
   picker.on('click',({latlng})=>{
     if (picker.getZoom()<12) {
@@ -191,13 +202,28 @@ function setAddressPin({lat,lng}){
   if (!$('addressStatus') || !validPoint({lat,lng})) return;
   placeDraft={lat,lng};
   if (addressMarker) addressMarker.setLatLng([lat,lng]);
-  else {
+  else if (picker) {
     addressMarker=L.marker([lat,lng],{draggable:true}).addTo(picker);
     addressMarker.on('dragend',()=>setAddressPin(addressMarker.getLatLng().wrap()));
   }
-  $('addressStatus').textContent='Address pin selected.';
+  $('addressStatus').textContent='Address pin: '+lat.toFixed(6)+', '+lng.toFixed(6);
 }
 
+function coordinatePicker(action) {
+  return '<div class="coordinate-picker"><label>Exact location<input class="map-coordinates" type="text" autocomplete="off" placeholder="Latitude, longitude or full Google Maps link"></label>'+
+    '<button class="secondary" type="button" data-action="'+action+'">Set exact pin</button></div>';
+}
+function placeExactPin(button,setPin) {
+  const input=button.closest('.coordinate-picker').querySelector('input');
+  const point=parsePickupCoordinates(input.value);
+  if (!point) {
+    toast('Enter latitude and longitude, or paste a full Google Maps link with coordinates.');
+    input.focus();
+    return;
+  }
+  picker?.setView([point.lat,point.lng],17,{animate:false});
+  setPin(point);
+}
 function useDevicePin(statusId,setPin,onLocated){
   if (!navigator.geolocation) throw new Error('GPS is unavailable in this browser.');
   const status=$(statusId);
@@ -209,8 +235,13 @@ function useDevicePin(statusId,setPin,onLocated){
       status.textContent='This GPS fix could not be used. Choose a point on the map.';
       return;
     }
+    if (coords.accuracy>150) {
+      if (picker && !((statusId==='pinStatus'&&pickupPin)||(statusId==='addressStatus'&&placeDraft))) picker.setView([point.lat,point.lng],14,{animate:false});
+      status.textContent='GPS is approximate (±'+Math.round(coords.accuracy)+' m). Place the exact pin yourself.';
+      return;
+    }
+    picker?.setView([point.lat,point.lng],17,{animate:false});
     setPin(point);
-    picker?.setView([point.lat,point.lng],16);
     onLocated?.(point,status);
   },()=>{
     if (status.isConnected) status.textContent='GPS could not find you. Choose a point on the map.';
@@ -458,7 +489,7 @@ function pickupCard(item,explore) {
 }
 function renderPickupGrid(output,items){
   const explore=view==='dashboard';
-  const signature=JSON.stringify([explore,items.map(item=>[item.id,item.title,item.area,item.provider,item.providerName,item.photo,item.photoCount,item.status,item.mode,item.price,item.diet,item.publicPhone,item.pickup,item.location.lat,item.location.lng,distance(position,item.location).toFixed(1)])]);
+  const signature=JSON.stringify([explore,items.map(item=>[item.id,item.title,item.area,item.provider,item.providerName,item.photo,item.photoCount,item.updatedAt,item.status,item.mode,item.price,item.diet,item.publicPhone,item.pickup,item.location.lat,item.location.lng,distance(position,item.location).toFixed(1)])]);
   if (gridPresentation.get(output)===signature) return;
   gridPresentation.set(output,signature);
   const previousRail=$('pickupRail')?.scrollLeft||0;
@@ -503,13 +534,14 @@ function renderPickupGrid(output,items){
     };
     const existing=target.querySelector('img');
     if(existing){watch(existing);return;}
-    if(!thumbnailSources.has(item.id)){
-      thumbnailSources.set(item.id,data.getPhotos(item).catch(()=>{
-        thumbnailSources.delete(item.id);
+    const mediaKey=item.id+':'+(item.updatedAt||0);
+    if(!thumbnailSources.has(mediaKey)){
+      thumbnailSources.set(mediaKey,data.getPhotos(item).catch(()=>{
+        thumbnailSources.delete(mediaKey);
         return [];
       }));
     }
-    thumbnailSources.get(item.id).then(photos=>{
+    thumbnailSources.get(mediaKey).then(photos=>{
       if(!target.isConnected)return;
       if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photos[0]||'')){stop();return;}
       const img=new Image();
@@ -535,7 +567,7 @@ function renderMap(items,element){
     }else{radius.setLatLng(point);userMarker.setLatLng(point);}
   }else if(radius){radius.remove();userMarker.remove();radius=null;}
   if(marketMap.getPopup && marketMap.getPopup())return;
-  const signature=items.filter(i=>i.location).map(i=>i.id+':'+i.status).join(',');
+  const signature=items.filter(i=>i.location).map(i=>i.id+':'+i.status+':'+(i.updatedAt||0)).join(',');
   if(mapPins.signature===signature)return;
   mapPins.signature=signature;
   mapPins.clearLayers();
@@ -565,10 +597,20 @@ function shortTime(value){
   return (today?'Today, ':pickup.toLocaleDateString('en-IN',{day:'numeric',month:'short'})+', ')+pickup.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'});
 }
 function noAccount(){return '<div class="empty"><button class="primary" data-action="auth">Sign in</button></div>';}
+function expiredListing(item) {
+  return item?.status==='expired'||(['available','reserved'].includes(item?.status)&&Date.parse(item.pickup)<=Date.now());
+}
 function myListings(){
   const own=user?listings.filter(l=>l.owner===user.uid && l.status!=='removed').sort((a,b)=>b.createdAt-a.createdAt):[];
+  const rows=own.map(item=>{
+    const id=escape(item.id);
+    const actions=expiredListing(item)?'<button class="primary" data-repost="'+id+'">Repost</button>':
+      available(item)?'<button class="secondary" data-edit="'+id+'">Edit</button><button class="danger" data-withdraw="'+id+'">Withdraw</button>':'';
+    return '<div class="row"><div><strong>'+escape(item.title)+'</strong><p class="muted">'+escape(item.area)+' · '+
+      (expiredListing(item)?'Expired':labels[item.status])+'</p></div><div class="actions"><button class="secondary" data-item="'+id+'">View</button>'+actions+'</div></div>';
+  });
   $('main').innerHTML=rowTitle('My listings','<button class="primary" data-action="post">+ List food</button>')+
-    (!user?noAccount():own.length?own.map(item=>'<div class="row"><div><strong>'+escape(item.title)+'</strong><p class="muted">'+escape(item.area)+' · '+(item.status==='available'&&!available(item)?'Expired':labels[item.status])+'</p></div><div class="actions"><button class="secondary" data-item="'+escape(item.id)+'">View</button>'+(item.status==='available'?'<button class="danger" data-withdraw="'+escape(item.id)+'">Withdraw</button>':'')+'</div></div>').join(''):'<div class="empty">Your published listings will appear here.</div>');
+    (!user?noAccount():rows.length?rows.join(''):'<div class="empty">Your published listings will appear here.</div>');
 }
 function pickupDetails(request){
   if(!request.pickupNote)return '';
@@ -601,7 +643,7 @@ function myRequests(){
     const closed=r.status==='pending' && !available(listing);
     const status=closed?'Unavailable':labels[r.status];
     const id=escape(r.id);
-    return '<div class="row"><div><strong>'+escape(r.title)+'</strong><p class="muted">'+date(r.pickup)+'</p>'+(r.message?'<p>'+escape(r.message)+'</p>':'')+pickupProgress(closed?'unavailable':r.status)+pickupDetails(r)+(r.status==='accepted'?'<p class="match-phone" data-request-phone="'+escape(r.id)+'">Loading contact…</p>':'')+'</div><div class="actions"><span class="badge">'+status+'</span>'+
+    return '<div class="row"><div><strong>'+escape(r.status==='pending'&&listing?listing.title:r.title)+'</strong><p class="muted">'+date(r.status==='pending'&&listing?listing.pickup:r.pickup)+'</p>'+(r.message?'<p>'+escape(r.message)+'</p>':'')+pickupProgress(closed?'unavailable':r.status)+pickupDetails(r)+(r.status==='accepted'?'<p class="match-phone" data-request-phone="'+escape(r.id)+'">Loading contact…</p>':'')+'</div><div class="actions"><span class="badge">'+status+'</span>'+
     (['accepted','collected'].includes(r.status)?'<button class="secondary" data-chat="'+id+'">Pickup chat</button>':'')+
     (r.status==='accepted' && received?'<button class="primary" data-collected="'+id+'">Mark collected</button>':'')+
     (r.status==='accepted' && !received?'<button class="secondary" data-match="'+id+'">View pickup</button>'+mapDirections(listing,'secondary'):'')+
@@ -685,7 +727,7 @@ function navigate(){
 function go(route){if(location.hash==='#'+route) navigate();else location.hash=route;}
 function modal(title,html){
   closeChatSubscription();
-  dialog.classList.toggle('listing-dialog',title==='List food');
+  dialog.classList.toggle('listing-dialog',['List food','Edit listing','Repost listing'].includes(title));
   dialog.classList.toggle('filter-dialog',title==='Filters and sorting');
   picker?.remove();
   picker=null;
@@ -695,8 +737,8 @@ function modal(title,html){
 function form(title,fields,submit,fn,extra=''){
   modal(title,'<form class="stack">'+fields+'<p class="error" role="alert"></p><button class="primary" type="submit">'+submit+'</button>'+extra+'</form>');
   const node=$('modal').querySelector('form');
-  node.classList.toggle('listing-form',title==='List food');
-  dialog.classList.toggle('listing-dialog',title==='List food');
+  node.classList.toggle('listing-form',['List food','Edit listing','Repost listing'].includes(title));
+  dialog.classList.toggle('listing-dialog',['List food','Edit listing','Repost listing'].includes(title));
   node.onsubmit=async e=>{
     e.preventDefault();
     const button=node.querySelector('button[type=submit]');
@@ -735,16 +777,18 @@ function account(mode='signin', resume){
     toast(reset?'If this email has an account, a reset link will be sent.':'Signed in');
   },'<button type="button" class="secondary" data-auth="'+(sign?'signup':'signin')+'">'+(sign?'Create account':'Back to sign in')+'</button>'+(!reset?'<button type="button" class="secondary" data-action="google">Continue with Google</button>':'')+(sign?'<button type="button" class="secondary" data-auth="reset">Forgot password?</button>':''));
 }
-function setupProvider(){
+function setupProvider(resume=post){
   const name=profile?.providerName||profile?.name||user.displayName||'';
   form('Set up your provider profile','<label><span class="field-label">'+icon('store')+' Provider type</span><select name="provider" required>'+
     '<option value="">Choose provider type</option>'+options(providers,profile?.provider)+'</select></label>'+
     '<label><span class="field-label">'+icon('user')+' Public display name</span><input name="providerName" required maxlength="60" value="'+escape(name)+'"></label>'+
-    (data.isDemo?'':'<label><span class="field-label">'+icon('phone')+' Private contact number</span><input name="phone" type="tel" required value="'+escape(profile?.phone||'')+'"></label>'),
+    (data.isDemo?'':'<label><span class="field-label">'+icon('phone')+' Phone number</span><input name="phone" type="tel" required maxlength="20" autocomplete="tel" value="'+escape(profile?.phone||'')+'"></label>'+
+      '<label class="show-provider-phone"><input type="checkbox" name="showPublicPhone"> Use this number as the public contact on my new listings</label>'+
+      '<p class="muted">Buyers can see and call your public number. You can remove or change it for each listing.</p>'),
     'Continue to listing',async values=>{
       const providerName=values.providerName.trim();
       if (!providerName || !providers.includes(values.provider)) throw new Error('Enter a provider name and choose a type.');
-      const next={provider:values.provider,providerName};
+      const next={provider:values.provider,providerName,showPublicPhone:values.showPublicPhone==='on'};
       if (!data.isDemo) {
         const accountName=(profile?.name||user.displayName||providerName).slice(0,60);
         const phone=values.phone.trim();
@@ -756,15 +800,23 @@ function setupProvider(){
         }
         profile={...profile,name:accountName,phone,...next};
       } else profile={...profile,...next};
-      post();
+      resume();
     });
 }
-function post(){
-  if(!user){afterSignIn=post;account();return;}
-  if(!profile?.provider||!profile?.providerName||(!data.isDemo&&!profile?.phone)){setupProvider();return;}
+function post(source=null,operation='new'){
+  const resume=()=>post(source,operation);
+  if(!user){afterSignIn=resume;account();return;}
+  if(source && (source.owner!==user.uid || (operation==='edit'?!available(source):!expiredListing(source)))) {
+    toast('This listing can no longer be '+(operation==='edit'?'edited.':'reposted.'));
+    return;
+  }
+  if(!profile?.provider||!profile?.providerName||(!data.isDemo&&!profile?.phone)){setupProvider(resume);return;}
+  const originalPin=validPoint(source?.location)?source.location:null;
+  const editing=operation==='edit';
+  const title=editing?'Edit listing':source?'Repost listing':'List food';
   pickupPin=null;
   pickupMarker=null;
-  form('List food','<div class="listing-fields"><label><span class="field-label">'+icon('food')+' Food name</span><input name="title" required maxlength="70" placeholder="e.g. Vegetable biryani" list="foodSuggestions"></label><datalist id="foodSuggestions">'+foodNames.map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
+  form(title,'<div class="listing-fields"><label><span class="field-label">'+icon('food')+' Food name</span><input name="title" required maxlength="70" placeholder="e.g. Vegetable biryani" list="foodSuggestions"></label><datalist id="foodSuggestions">'+foodNames.map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
   '<div class="pair"><label>Category<select name="category">'+options(categories)+'</select></label><label>Offer<select name="mode"><option value="Share">Free share</option><option value="Swap">Swap</option><option value="Deal">Paid deal</option></select></label></div>'+
   '<div class="pair"><label><span class="field-label">'+icon('plate')+' Food type</span><select name="diet" required><option value="">Select Veg or Non-veg</option>'+options(diets)+'</select></label>'+
     '<label><span class="field-label">'+icon('store')+' Provider type</span><select name="provider">'+options(providers,profile.provider)+'</select></label></div>'+
@@ -774,7 +826,7 @@ function post(){
   '<label><span class="field-label">'+icon('camera')+' Photos (up to 3)</span><input id="photos" type="file" accept="image/*" multiple></label><div id="photoList" class="muted" aria-live="polite"></div>'+
   '</div><div class="listing-location"><label><span class="field-label">'+icon('pin')+' Public pickup address</span><input id="pickupAddress" name="area" required maxlength="90" placeholder="e.g. Civil Lines, Raipur"></label>'+
     '<p class="muted">Pinch to zoom, then tap or drag the pin onto the public pickup spot.</p>'+
-    '<div id="pickupMap" class="map picker" aria-label="Pick a public pickup point"></div>'+
+    '<div id="pickupMap" class="map picker" aria-label="Pick a public pickup point"></div>'+coordinatePicker('pickup-coordinates')+
     '<button type="button" class="secondary" data-action="pickup-location" aria-describedby="addressLookupNotice">'+icon('locate')+' Use current location</button>'+
     '<p id="addressLookupNotice" class="muted">This sends your GPS coordinates to BigDataCloud to suggest an editable pickup address. To skip lookup, place the pin on the map.</p>'+
     '<div id="pinStatus" class="muted" role="status">No pickup pin selected.</div>'+
@@ -782,7 +834,7 @@ function post(){
     '<input name="publicPhone" type="tel" maxlength="22" placeholder="e.g. +91 98765 43210">'+
     '<small class="muted">Anyone viewing this listing can see a number entered here.</small></label>'+
   '<label>Ingredients and allergens<textarea name="ingredients" maxlength="400" rows="2" placeholder="List ingredients and known allergens"></textarea></label></div>',
-  'Publish listing',async values=>{
+  editing?'Save changes':source?'Publish new listing':'Publish listing',async values=>{
     const pickup=new Date(values.pickup);
     if(!values.title.trim()) throw new Error('Enter a food name.');
     if(!values.area.trim()) throw new Error('Enter the public pickup address.');
@@ -796,12 +848,26 @@ function post(){
     const {publicPhone:rawPhone,...listing}=values;
     const publicPhone=rawPhone.trim().replace(/[ ()-]/g,'');
     if (rawPhone.trim() && !/^\+?[0-9]{7,15}$/.test(publicPhone)) throw new Error('Enter a valid public contact number or leave it blank.');
-    const photos=await encodePhotos($('photos').files);
-    await data.publish({...listing,...(publicPhone?{publicPhone}:{}),mode,photos,location:pickupPoint,area:values.area.trim(),providerName:profile.providerName,title:values.title.trim(),ingredients:values.ingredients.trim(),servings:Number(values.servings),price, pickup:pickup.toISOString(),pickupAt:pickup.getTime()});
+    const files=$('photos').files;
+    const photos=files.length?await encodePhotos(files):undefined;
+    const entry={...listing,...(publicPhone?{publicPhone}:{}),mode,location:pickupPoint,area:values.area.trim(),
+      providerName:source?.providerName||profile.providerName,title:values.title.trim(),ingredients:values.ingredients.trim(),
+      servings:Number(values.servings),price,pickup:pickup.toISOString(),pickupAt:pickup.getTime()};
+    if (editing) await data.updateListing(source.id,entry,photos);
+    else await data.publish({...entry,photos:photos||(source?await data.getPhotos(source):[])});
     rememberPickupAddress(pickupPoint,values.area.trim());
-    dialog.close();go('listings');toast('Listing published');
+    dialog.close();go('listings');toast(editing?'Listing updated':source?'Listing reposted':'Listing published');
   });
   const listingForm=$('modal').querySelector('form');
+  const fields=listingForm.elements;
+  fields.publicPhone.value=source?source.publicPhone||'':profile.showPublicPhone?profile.phone||'':'';
+  if (source) {
+    for (const key of ['title','category','mode','diet','provider','servings','unit','price','area','ingredients']) {
+      if (source[key]!=null) fields[key].value=source[key];
+    }
+    if (editing) fields.pickup.value=localDateTime(Date.parse(source.pickup));
+    if (source.photoCount||source.photos?.length) $('photoList').textContent='Existing photos will be reused unless you choose new ones.';
+  }
   const syncPrice=()=>{
     const paid=listingForm.elements.mode.value==='Deal';
     listingForm.elements.price.disabled=!paid;
@@ -816,7 +882,7 @@ function post(){
     $('photoList').textContent=Array.from(input.files,f=>f.name).join(' · ');
   };
   if(window.L){
-    picker=createMap($('pickupMap'),position||worldCenter,position?15:2);
+    picker=createMap($('pickupMap'),originalPin||position||worldCenter,originalPin?17:position?15:2);
     picker.on('click',({latlng})=>{
       if (picker.getZoom()<12) {
         picker.setView(latlng,12);
@@ -825,7 +891,8 @@ function post(){
       }
       setPickup(latlng.wrap());
     });
-  }else $('pinStatus').textContent='Map did not load. You can still use your current location.';
+  }else $('pinStatus').textContent='Map did not load. Enter coordinates or use your current location.';
+  if (originalPin) setPickup(originalPin);
 }
 let pickupMarker;
 function setPickup({lat,lng}){
@@ -836,7 +903,7 @@ function setPickup({lat,lng}){
     pickupMarker=L.marker([lat,lng],{draggable:true}).addTo(picker);
     pickupMarker.on('dragend',()=>setPickup(pickupMarker.getLatLng().wrap()));
   }
-  $('pinStatus').textContent='Pickup point selected.';
+  $('pinStatus').textContent='Pickup pin: '+lat.toFixed(6)+', '+lng.toFixed(6);
 }
 function details(item){
   if(!item)return;
@@ -927,6 +994,8 @@ document.addEventListener('click',async e=>{
     if(d.locationId) chooseAddress(savedAddresses.find(entry=>entry.id===d.locationId));
     if(d.action==='add-address') addAddress();
     if(d.action==='address-location') useDevicePin('addressStatus',setAddressPin);
+    if(d.action==='browse-coordinates') placeExactPin(btn,setAddressPin);
+    if(d.action==='pickup-coordinates') placeExactPin(btn,setPickup);
     if(d.action==='detect-location'){if(dialog.open)dialog.close();locate();}
     if(d.route){if(d.route==='requests' && requests.some(r=>r.owner===user?.uid && r.status==='pending'))requestTab='received';go(d.route);}
     if(d.filter){
@@ -950,6 +1019,11 @@ document.addEventListener('click',async e=>{
     if (d.action==='voice') startVoice(btn);
     if (d.action==='view-pickup') {dialog.close();requestTab='sent';go('requests');}
     if(d.item)details(find(d.item));
+    if(d.edit||d.repost){
+      const item=find(d.edit||d.repost);
+      if(item) post(item,d.edit?'edit':'repost');
+      else toast('This listing is no longer available.');
+    }
     if(d.request)requestPickup(find(d.request));
     if(d.auth)account(d.auth);
     if(d.accept)accept(requests.find(r=>r.id===d.accept));
