@@ -111,6 +111,19 @@ export async function saveProfile(name,phone,providerInfo={}){
   await F.setDoc(ref('profiles',currentUser.uid),{name,phone,...providerInfo},{merge:true});
   await A.updateProfile(auth.currentUser,{displayName:name});
 }
+export async function registerProvider(profile, documents) {
+  if (!currentUser || isDemo) throw new Error('Sign in to save your registration.');
+  const phone=profile.phone.trim();
+  if (phone.length>20 || !/^\+?[0-9]{7,15}$/.test(phone.replace(/[ ()-]/g,'')))
+    throw new Error('Enter a valid phone number.');
+  const account=ref('profiles',currentUser.uid);
+  const batch=F.writeBatch(db);
+  batch.set(account,{...profile,phone,registered:true},{merge:true});
+  batch.set(F.doc(account,'registration','private'),documents);
+  await batch.commit();
+  await A.updateProfile(auth.currentUser,{displayName:profile.name});
+}
+
 export async function logout(){ await initialization; return A.signOut(auth); }
 export function signedInUser(){ return auth?.currentUser; }
 export async function publish(values){
@@ -175,12 +188,6 @@ export async function request(item,message,buyerPhone){
   });
 }
 export async function respond(item,status,pickupNote='',ownerPhone=''){
-  if(status==='accepted'){
-    const random=new Uint32Array(1);
-    do {crypto.getRandomValues(random);} while(random[0]>=4294960000);
-    const code=String(random[0]%10000).padStart(4,'0');
-    pickupNote=pickupNote.slice(0,332)+'\nPickup code: '+code;
-  }
   const update={status,pickupNote};
   if(isDemo){
     if(status==='accepted'){
@@ -307,11 +314,55 @@ function addImpact(previous, listing, requestId, grams) {
   };
 }
 
-export async function completePickup(item, grams = null) {
+const pickupCodeMinutes = 15;
+const pickupCodePattern = /^[0-9]{8}$/;
+
+function randomPickupCode() {
+  const draw = new Uint32Array(1);
+  do { crypto.getRandomValues(draw); } while (draw[0] >= 4200000000);
+  return String(draw[0] % 100000000).padStart(8,'0');
+}
+
+export async function revealPickupCode(item) {
+  if (!currentUser || currentUser.uid !== item.buyer)
+    throw new Error('Only the recipient can get the pickup code.');
+  if (isDemo) {
+    const request=cache.requests.find(row=>row.id===item.id);
+    if (request?.status!=='accepted') throw new Error('This pickup is already closed.');
+    cache.pickupCodes ??= {};
+    const previous=cache.pickupCodes[item.id];
+    if (previous?.expiresAt>Date.now()) return previous;
+    const next={code:randomPickupCode(),expiresAt:Date.now()+pickupCodeMinutes*60000};
+    cache.pickupCodes[item.id]=next;
+    demoSave();
+    return next;
+  }
+  const requestRef=ref('requests',item.id);
+  const codeRef=F.doc(requestRef,'handoff','code');
+  const code=randomPickupCode();
+  const issued=await F.runTransaction(db,async tx=>{
+    const pickup=(await tx.get(requestRef)).data();
+    if (pickup?.buyer!==currentUser?.uid || pickup.status!=='accepted')
+      throw new Error('This pickup is already closed.');
+    const saved=(await tx.get(codeRef)).data();
+    const expiresAt=saved?.issuedAt?.toMillis()+pickupCodeMinutes*60000;
+    if (expiresAt>Date.now()) return {code:saved.code,expiresAt};
+    tx.set(codeRef,{code,issuedAt:F.serverTimestamp()});
+    return null;
+  });
+  if (issued) return issued;
+  const saved=(await F.getDocFromServer(codeRef)).data();
+  return {code:saved.code,expiresAt:saved.issuedAt.toMillis()+pickupCodeMinutes*60000};
+}
+
+export async function completePickup(item, code, grams = null) {
+  if (!pickupCodePattern.test(code)) throw new Error('Enter the recipient’s 8-digit pickup code.');
   if (isDemo) {
     const original = cache.requests.find(request => request.id === item.id);
     if (original?.owner !== currentUser.uid || original.status !== 'accepted')
       throw new Error('This pickup is already closed.');
+    const secret=cache.pickupCodes?.[item.id];
+    if (secret?.code!==code || secret.expiresAt<=Date.now()) throw new Error('Pickup code is incorrect or expired.');
     const listing=cache.listings.find(entry=>entry.id===original.listing);
     if (grams !== null) {
       if (listing?.mode !== 'Swap' || listing.owner !== currentUser.uid ||
@@ -321,6 +372,7 @@ export async function completePickup(item, grams = null) {
       original.impactGrams=grams;
     }
     original.status='collected';
+    delete cache.pickupCodes[item.id];
     demoSave();
     return;
   }
@@ -329,17 +381,16 @@ export async function completePickup(item, grams = null) {
     const original = (await tx.get(target)).data();
     if (original?.owner !== currentUser?.uid || original.status !== 'accepted')
       throw new Error('This pickup is already closed.');
-    if (grams === null) {
-      tx.update(target,{status:'collected'});
-      return;
+    if (grams !== null) {
+      const listing = (await tx.get(ref('listings',original.listing))).data();
+      if (listing?.mode !== 'Swap' || listing.owner !== original.owner ||
+          listing.acceptedRequest !== item.id || !['reserved','expired'].includes(listing.status))
+        throw new Error('This pickup is no longer eligible for leaderboard credit.');
+      const scoreRef = ref('impactLeaderboard',original.owner);
+      const score = (await tx.get(scoreRef)).data();
+      tx.set(scoreRef,addImpact(score,listing,item.id,grams));
     }
-    const listing = (await tx.get(ref('listings',original.listing))).data();
-    if (listing?.mode !== 'Swap' || listing.owner !== original.owner ||
-        listing.acceptedRequest !== item.id || !['reserved','expired'].includes(listing.status))
-      throw new Error('This pickup is no longer eligible for leaderboard credit.');
-    const scoreRef = ref('impactLeaderboard',original.owner);
-    const score = (await tx.get(scoreRef)).data();
-    tx.set(scoreRef,addImpact(score,listing,item.id,grams));
-    tx.update(target,{status:'collected',impactGrams:grams});
+    tx.set(F.doc(target,'handoff','confirmation'),{code,acknowledgedAt:F.serverTimestamp()});
+    tx.update(target,{status:'collected',...(grams===null?{}:{impactGrams:grams})});
   });
 }

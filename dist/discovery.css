@@ -229,3 +229,22 @@
 .impact-method ul{padding-inline-start:1.4em}
 .impact-back{width:100%}
 .impact-preview{margin:0;font-size:.9rem;font-weight:650;color:#184c2f}
+
+.profile-page{max-width:900px;margin:0 auto;padding:12px 0 36px}
+.profile-columns{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(240px,1fr);gap:16px}
+.profile-panel{padding:20px;margin:0 0 16px;background:#fff;border:1px solid #dce8e0;border-radius:16px}
+.profile-panel h2,.profile-panel h3{margin:0 0 14px}
+.registration-types{display:flex;flex-wrap:wrap;gap:12px}
+.registration-types button{display:flex;align-items:center;gap:8px}
+.registration-types svg,.listing-share svg,.registration-form svg{width:18px;height:18px;vertical-align:middle}
+.registration-types [aria-pressed=true]{border-color:#247449;background:#edf6ef}
+.registration-form{margin-top:16px;padding:16px;border-radius:12px}
+.registration-form.household{background:#f2f8f4}
+.registration-form.business{background:#faf6eb}
+.registration-camera{width:min(100%,420px);border-radius:12px;background:#172d26}
+.handoff-notice{margin:0;padding:12px;border-radius:10px;background:#edf6ef;font-size:.93rem;line-height:1.5}
+.handoff-check{display:flex;align-items:flex-start;gap:9px}
+.handoff-check input{width:auto;margin-top:4px}
+.handoff-code{font-size:clamp(1.6rem,7vw,2.4rem);letter-spacing:.15em}
+.listing-share{display:inline-flex;align-items:center;gap:5px}
+@media(max-width:650px){.profile-columns{grid-template-columns:1fr}}

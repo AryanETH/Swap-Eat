@@ -1,7 +1,7 @@
-import * as data from './data.js?v=impact-1';
+import * as data from './data.js?v=handoff-1';
 import {impactSource,landfillImpactMg,listedFoodGrams} from './impact.js?v=impact-1';
 import {createMap,distance,encodePhotos,inPickupRange,validPoint,pickupRadiusKm,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl} from './nearby.js?v=pickup-map-1';
-import {createDiscovery} from './discovery.js?v=listing-edit-1';
+import {createDiscovery} from './discovery.js?v=handoff-1';
 
 const paths={
   swap:'M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4',
@@ -17,6 +17,7 @@ const paths={
   arrow:'M4 12h15m-6-6 6 6-6 6',
   chevron:'m6 9 6 6 6-6',
   navigation:'M3 11 21 3l-8 18-2-8-8-2Z',
+  share:'M12 15V3m-4 4 4-4 4 4M7 11H4v10h16V11h-3',
   trophy:'M8 21h8m-4-5v5M8 4h8v7a4 4 0 1 1-8 0V4Zm0 2H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4',
   leaf:'M20 4c-8 0-13 3-13 9a4 4 0 0 0 4 4c6 0 9-5 9-13ZM4 20l9-9',
   plate:'M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm3 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
@@ -57,7 +58,7 @@ const labels={pending:'Pending',accepted:'Accepted',collected:'Collected',declin
 let listings=[], requests=[], user=null, view='', category='All', search='', sort='new', requestTab='sent', toastTimer, afterSignIn=null;
 const worldCenter = {lat:20,lng:0};
 const locationKey = 'swap-eat-saved-locations-v1';
-let profile=null;
+let profile=null,profileLoading=false,profileResume=null,stopRegistrationCamera=null;
 let marketMap, mapPins, radius, userMarker, showMap=false, picker, pickupPin;
 let position, watchId, locating=false, locationError='', selectedAddressId=null, locationAttempt=0;
 let placeDraft, addressMarker;
@@ -82,7 +83,11 @@ function saveAddresses(){
 
 const selectedAddress=()=>savedAddresses.find(entry=>entry.id===selectedAddressId);
 position=selectedAddress()?.point;
-const locationLabel=()=>selectedAddress()?.label || (position?'Current location':'Choose location');
+const locationLabel=()=>{
+  const selected=selectedAddress();
+  if (!selected) return position?'Current location':'Choose location';
+  return selected.label==='Pinned location' ? selected.point.lat.toFixed(3)+', '+selected.point.lng.toFixed(3) : selected.label;
+};
 const browseView=()=>view==='home'||view==='dashboard';
 const nearbyListing=item=>inPickupRange(position,item?.location);
 
@@ -164,22 +169,38 @@ function openLocation(){
     '<span><strong>Choose on map</strong><small>Place a pin to search within 3 km</small></span></button>'+
     '<button class="location-choice" data-action="detect-location">'+icon('locate')+
     '<span><strong>Use current location</strong><small>Use live GPS for nearby pickups</small></span></button>'+
+    (selectedAddress()?'<button class="location-choice" data-action="rename-pin">'+icon('pin')+
+      '<span><strong>Rename selected pin</strong></span></button>':'')+
     (savedAddresses.length?'<h3>Saved addresses</h3>':'')+
     savedAddresses.map(entry=>'<button class="location-choice" data-location-id="'+escape(entry.id)+'">'+icon('pin')+
     '<span><strong>'+escape(entry.label)+'</strong><small>'+
     (entry.id===selectedAddressId?'Selected':'Browse within 3 km')+'</small></span></button>').join('')+'</div>');
 }
 
+function renamePin(){
+  const entry=selectedAddress();
+  if (!entry) return;
+  form('Name this location','<label>Location name<input name="label" required maxlength="90" value="'+
+    escape(entry.label==='Pinned location'?'':entry.label)+'"></label>','Save location name',async({label})=>{
+    label=label.trim();
+    if (!label) throw new Error('Enter a location name.');
+    entry.label=label;
+    saveAddresses();
+    dialog.close();
+    render();
+  });
+}
 function addAddress(){
   placeDraft=null;
   addressMarker=null;
-  form('Choose pickup search location','<label>Location label <span class="muted">(optional)</span><input name="label" type="text" maxlength="90" placeholder="e.g. Home, New Market"></label>'+
+  form('Choose pickup search location','<label>Location name<input name="label" type="text" maxlength="90" required placeholder="e.g. Home, New Market"></label>'+
     '<p class="muted">Pinch with two fingers or use + and − to zoom. Tap to place a pin, then drag it to adjust.</p>'+
     '<div id="addressMap" class="map picker" aria-label="Choose a saved address on the map"></div>'+coordinatePicker('browse-coordinates')+
     '<button type="button" class="secondary" data-action="address-location">'+icon('locate')+' Pin my current location</button>'+
     '<p id="addressStatus" role="status" class="muted">No address pin selected.</p>',
     'Use map pin',async values=>{
-      const label=values.label.trim()||'Pinned location';
+      const label=values.label.trim();
+      if (!label) throw new Error('Enter a name for this location.');
       if (!placeDraft) throw new Error('Zoom in and tap the map to choose a point.');
       const entry={id:crypto.randomUUID(),label,point:placeDraft};
       savedAddresses.push(entry);
@@ -284,6 +305,23 @@ function publicContact(item,styling=''){
   if (typeof phone!=='string' || !/^\+?[0-9]{7,15}$/.test(phone)) return '';
   return '<a class="pickup-contact '+styling+'" href="tel:'+phone+'">'+icon('phone')+' '+escape(phone)+'</a>';
 }
+function shareListingButton(item,style='secondary'){
+  return '<button type="button" class="listing-share '+style+'" data-share-listing="'+escape(item.id)+'">'+icon('share')+' Share</button>';
+}
+async function shareListing(item){
+  if (!item || !available(item)) return toast('This listing is no longer available.');
+  const url=new URL(location.href);
+  url.hash='listing/'+encodeURIComponent(item.id);
+  try {
+    if (navigator.share) await navigator.share({title:item.title,text:'See this listing on Swap Eat',url:url.href});
+    else {
+      await navigator.clipboard.writeText(url.href);
+      toast('Listing link copied');
+    }
+  } catch (error) {
+    if (error.name!=='AbortError') toast('Could not share the link.');
+  }
+}
 function listingExpiry(item){
   return '<span class="listing-expiry">'+icon('time')+' Expires '+escape(shortTime(item.pickup))+'</span>';
 }
@@ -300,7 +338,7 @@ const matchQueue = [];
 let stopChat;
 let chatRequestId;
 const discovery = createDiscovery({
-  escape, icon, getPhotos:data.getPhotos, available, dietBadge, mapDirections, listingExpiry, publicContact,
+  escape, icon, getPhotos:data.getPhotos, available, dietBadge, mapDirections, listingExpiry, publicContact, shareListingButton,
   onChange(message) {
     if (browseView()) results();
     if (view === 'saved') renderSaved();
@@ -467,14 +505,14 @@ function pickupCard(item,explore) {
       escape(item.area)+' · '+escape(item.providerName||item.provider)+' · '+km+'</span><div class="card-bottom">'+
       '<span class="price">'+(item.status==='reserved'?'Already requested':money(item))+'</span></div>'+
       '<div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+'</div></div></button>'+
-      mapDirections(item,'card-directions')+publicContact(item,'card-contact')+'</article>';
+      mapDirections(item,'card-directions')+publicContact(item,'card-contact')+shareListingButton(item,'card-contact')+'</article>';
   }
   const status=item.status==='reserved'?'Already requested':money(item);
   return '<article class="card dashboard-card"><button class="card-open" data-item="'+escape(item.id)+'">'+media(item)+
     '<span class="card-body">'+dietBadge(item.diet)+'<strong class="dashboard-card-title">'+escape(item.title)+'</strong>'+
     '<span class="dashboard-card-place"><span>'+escape(item.providerName||item.provider)+' · '+escape(item.area)+'</span><strong>'+km+'</strong></span>'+
     '<span class="dashboard-card-meta"><strong class="pickup-offer">'+escape(status)+'</strong></span>'+
-    listingExpiry(item)+'</span></button>'+mapDirections(item,'card-directions')+publicContact(item,'card-contact')+'</article>';
+    listingExpiry(item)+'</span></button>'+mapDirections(item,'card-directions')+publicContact(item,'card-contact')+shareListingButton(item,'card-contact')+'</article>';
 }
 function renderPickupGrid(output,items){
   const explore=view==='dashboard';
@@ -603,16 +641,14 @@ function myListings(){
 }
 function pickupDetails(request){
   if(!request.pickupNote)return '';
-  const match=['accepted','collected'].includes(request.status) && request.pickupNote.match(/\nPickup code: ([0-9]{4})$/);
-  const note=match?request.pickupNote.slice(0,match.index):request.pickupNote;
-  return '<p><strong>Pickup</strong> '+escape(note)+'</p>'+
-    (match?'<p><strong>Pickup code</strong> <code>'+match[1]+'</code></p>':'');
+  const note=request.pickupNote.replace(/\nPickup code: [0-9]{4}$/,'');
+  return '<p><strong>Pickup</strong> '+escape(note)+'</p>';
 }
 function matchDetails(request) {
   if (!request || request.status !== 'accepted' || request.buyer !== user?.uid) return;
   modal('Pickup matched', '<div class="pickup-match"><div class="match-symbol" aria-hidden="true">✓</div><h3>'+escape(request.title)+'</h3>'+
     '<p>The provider accepted your request. Your pickup details are ready.</p>'+
-    pickupDetails(request)+'<div class="actions"><button class="primary" data-action="view-pickup">View request</button>'+
+    pickupDetails(request)+'<div class="actions"><button class="primary" data-pickup-code="'+escape(request.id)+'">Get pickup code</button><button class="primary" data-action="view-pickup">View request</button>'+
     '<button class="secondary" data-action="close">Continue browsing</button></div></div>');
 }
 function pickupProgress(status) {
@@ -635,7 +671,7 @@ function myRequests(){
     return '<div class="row"><div><strong>'+escape(r.status==='pending'&&listing?listing.title:r.title)+'</strong><p class="muted">'+date(r.status==='pending'&&listing?listing.pickup:r.pickup)+'</p>'+(r.message?'<p>'+escape(r.message)+'</p>':'')+pickupProgress(closed?'unavailable':r.status)+pickupDetails(r)+(r.status==='accepted'?'<p class="match-phone" data-request-phone="'+escape(r.id)+'">Loading contact…</p>':'')+'</div><div class="actions"><span class="badge">'+status+'</span>'+
     (['accepted','collected'].includes(r.status)?'<button class="secondary" data-chat="'+id+'">Pickup chat</button>':'')+
     (r.status==='accepted' && received?'<button class="primary" data-collected="'+id+'">Mark collected</button>':'')+
-    (r.status==='accepted' && !received?'<button class="secondary" data-match="'+id+'">View pickup</button>'+mapDirections(listing,'secondary'):'')+
+    (r.status==='accepted' && !received?'<button class="primary" data-pickup-code="'+id+'">Get pickup code</button><button class="secondary" data-match="'+id+'">View pickup</button>'+mapDirections(listing,'secondary'):'')+
     (r.status==='accepted' && received?'<button class="secondary" data-release="'+id+'">Reopen listing</button>':'')+(r.status==='pending'?(received?(!closed?'<button class="primary" data-accept="'+id+'">Accept</button>':'')+'<button class="secondary" data-response="declined" data-id="'+id+'">Decline</button>':'<button class="secondary" data-response="cancelled" data-id="'+id+'">Cancel</button>'):'')+'</div></div>';
   }).join(''):'<div class="empty">No '+requestTab+' requests.</div>'));
 }
@@ -705,13 +741,25 @@ function render(){
   if(browseView()){if($('results'))results();else dashboard();}
   else if(view==='saved') renderSaved();
   else if(view==='listings') myListings();
+  else if(view==='profile') renderProfile();
   else {myRequests();loadMatchedPhones();}
+  openSharedListing();
 }
 function navigate(){
   const route=location.hash.slice(1);
-  const next=route==='explore'?'dashboard':nav.some(n=>n[0]===route)?route:'home';
-  if(next!==view){marketMap?.remove();marketMap=null;radius=null;view=next;if(browseView())browseLayout=view==='home'?'swipe':'grid'; $('main').replaceChildren();window.scrollTo(0,0);}
+  const next=route==='explore'?'dashboard':route==='profile'||nav.some(n=>n[0]===route)?route:'home';
+  if(next!==view){stopRegistrationCamera?.();marketMap?.remove();marketMap=null;radius=null;view=next;if(browseView())browseLayout=view==='home'?'swipe':'grid'; $('main').replaceChildren();window.scrollTo(0,0);}
   render();
+}
+let lastSharedHash='';
+function openSharedListing(){
+  const hash=location.hash;
+  if (!hash.startsWith('#listing/')) {lastSharedHash='';return;}
+  if (hash===lastSharedHash || dialog.open) return;
+  const item=listings.find(row=>encodeURIComponent(row.id)===hash.slice(9));
+  if (!available(item)) return;
+  lastSharedHash=hash;
+  details(item);
 }
 function go(route){if(location.hash==='#'+route) navigate();else location.hash=route;}
 function modal(title,html){
@@ -783,19 +831,46 @@ async function leaderboard() {
       result.innerHTML='<p role="status">Leaderboard unavailable. <button type="button" class="secondary" data-action="leaderboard">Try again</button></p>';
   }
 }
+const foodRoleNotice='Swap Eat connects the parties. Each party is responsible for their role in the handoff. Your rights under applicable law still apply.';
+
+function showPickupCode(item){
+  if (!item || item.status!=='accepted' || item.buyer!==user?.uid) return;
+  form('Get pickup code',
+    '<p class="handoff-notice">Only share this code at pickup after inspecting the food. By sharing it, you confirm that you received and accepted the food. You are responsible for deciding whether to accept it and for safe handling and storage after pickup.</p>'+
+    '<p class="muted">'+foodRoleNotice+'</p><label class="handoff-check"><input name="ack" type="checkbox" required> I understand and am ready to accept the food.</label>',
+    'Reveal 8-digit code',async({ack})=>{
+      if (ack!=='on') throw new Error('Confirm the acknowledgement to reveal the code.');
+      const {code,expiresAt}=await data.revealPickupCode(item);
+      if (!dialog.open || !$('modal').querySelector('[name="ack"]')) return;
+      modal('Pickup code','<p>Give this code to the provider at handoff.</p>'+
+        '<p class="handoff-code"><code>'+escape(code)+'</code></p>'+
+        '<p class="muted">Valid until '+escape(shortTime(new Date(expiresAt).toISOString()))+'. Reveal a new code if it expires.</p>'+
+        '<button class="secondary" data-action="close">Done</button>');
+    });
+}
+
 function confirmCollection(item) {
   if (!item || item.owner!==user?.uid) return;
   const listing=find(item.listing);
   const scores=listing?.mode==='Swap' && ['reserved','expired'].includes(listing.status);
   const ready=scores?listedFoodGrams(listing):null;
   form('Confirm collection',
-    '<p class="muted">Confirm that '+escape(item.title)+' has been handed to the requester.</p>'+
+    '<p class="handoff-notice">By confirming the recipient’s code, you confirm that you handed over '+escape(item.title)+
+    '. You are responsible for the food you offered, including its safety, storage before handoff, and accurate ingredient and allergen information.</p>'+
+    '<p class="muted">'+foodRoleNotice+'</p>'+
+    '<label>Recipient’s pickup code<input name="pickupCode" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off" required></label>'+
+    '<label class="handoff-check"><input name="ack" type="checkbox" required> I confirm the handoff and understand my responsibilities.</label>'+
     (scores?'<label>Food collected (kg)<input name="foodWeight" type="number" inputmode="decimal" min="0.001" max="10000" step="0.001" required value="'+
       (ready===null?'':ready/1000)+'"></label><p class="muted">Enter the food weight without the packaging. Your swap and its estimated impact will appear with your provider name.</p>'+
       '<p id="collectionImpact" class="impact-preview" aria-live="polite"></p>':''),
     'Mark collected',async values=>{
       const grams=scores?Math.round(Number(values.foodWeight)*1000):null;
-      await data.completePickup(item,grams);
+      if (values.ack!=='on') throw new Error('Confirm the provider acknowledgement.');
+      try { await data.completePickup(item,values.pickupCode.trim(),grams); }
+      catch (error) {
+        if (error.code==='permission-denied') throw new Error('Pickup code is incorrect, expired, or already used.');
+        throw error;
+      }
       dialog.close();
       toast(scores?'Pickup collected. Estimated impact added to the leaderboard.':'Pickup marked as collected.');
     });
@@ -811,16 +886,150 @@ function confirmCollection(item) {
     refresh();
   }
 }
+function renderProfile(){
+  const main=$('main');
+  const key=(user?.uid||'guest')+':'+profileLoading+':'+Boolean(profile?.registered);
+  if (main.querySelector('.profile-page')?.dataset.profileKey===key) return;
+  stopRegistrationCamera?.();
+  main.innerHTML='<section class="profile-page" data-profile-key="'+escape(key)+'">'+rowTitle('Profile')+'</section>';
+  const page=main.firstElementChild;
+  if (profileLoading) {page.insertAdjacentHTML('beforeend','<p role="status">Loading profile…</p>');return;}
+  if (!user) {page.insertAdjacentHTML('beforeend',noAccount());return;}
+  page.insertAdjacentHTML('beforeend',
+    '<div class="profile-columns"><section class="profile-panel"><h2>Account details</h2>'+
+    (data.isDemo?'<p class="muted">Demo data stays in this browser.</p>':
+      '<form class="stack" id="profileDetails">'+
+      '<label>Name<input name="name" autocomplete="name" required maxlength="60" value="'+escape(profile?.name||user.displayName||'')+'"></label>'+
+      '<label>Phone number<input name="phone" type="tel" autocomplete="tel" maxlength="20" required value="'+escape(profile?.phone||'')+'"></label>'+
+      '<label>Email<input type="email" value="'+escape(user.email||'')+'" readonly></label>'+
+      '<p class="error" role="alert"></p><button class="primary" type="submit">Save profile</button></form>')+
+    '</section><section class="profile-panel"><h2>Your activity</h2><div class="stack">'+
+    '<button type="button" class="secondary impact-profile" data-action="leaderboard">'+icon('trophy')+' Impact leaderboard</button>'+
+    '<a class="secondary support-link" href="mailto:swapeatmail@gmail.com">Contact support</a>'+
+    (data.isDemo?'':'<button type="button" class="secondary" data-action="logout">Sign out</button>')+
+    '</div></section></div>');
+  if (data.isDemo) return;
+  const form=$('profileDetails');
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const name=form.elements.name.value.trim(),phone=form.elements.phone.value.trim();
+    const button=form.querySelector('[type="submit"]'),error=form.querySelector('.error');
+    error.textContent='';
+    if (!name) {error.textContent='Enter your name.';return;}
+    button.disabled=true;
+    try {
+      await data.saveProfile(name,phone);
+      profile={...profile,name,phone};
+      toast('Profile updated');
+      if (profile?.provider && profileResume) {
+        const next=profileResume;profileResume=null;next();
+      }
+    } catch (err) {error.textContent=fail(err);}
+    finally {button.disabled=false;}
+  };
+  page.insertAdjacentHTML('beforeend','<section class="profile-panel registration-panel" id="registrationStart" tabindex="-1"><h2>Provider registration</h2>'+
+    (profile?.registered ? '<p>'+escape(profile.provider)+' · Registration details saved</p>' :
+      '<p class="muted">Choose how you offer food.</p><div class="registration-types">'+
+      '<button type="button" class="secondary" data-kind="household">'+icon('user')+' Household</button>'+
+      '<button type="button" class="secondary" data-kind="business">'+icon('store')+' Restaurant or store</button></div>'+
+      '<div id="registrationFields"></div>')+'</section>');
+  if (!profile?.registered) page.querySelector('.registration-types').onclick=event=>{
+    const type=event.target.closest('[data-kind]');
+    if (!type) return;
+    page.querySelectorAll('[data-kind]').forEach(button=>button.setAttribute('aria-pressed',String(button===type)));
+    openRegistration(type.dataset.kind,form);
+  };
+}
+
+function openRegistration(kind,accountForm){
+  stopRegistrationCamera?.();
+  const business=kind==='business';
+  const box=$('registrationFields');
+  box.innerHTML='<form class="stack registration-form '+kind+'"><h3>'+(business?'Restaurant or store':'Household provider')+'</h3>'+
+    (business?'<label>Business type<select name="provider"><option>Restaurant</option><option>Store</option></select></label>':'')+
+    '<label>'+(business?'Business name':'Public display name')+'<input name="providerName" required maxlength="60" value="'+escape(profile?.providerName||(business?'':accountForm.elements.name.value))+'"></label>'+
+    (business?
+      '<label>Business photo<input name="photo" type="file" accept="image/*" required></label>'+
+      '<label>FSSAI licence or registration number<input name="fssai" inputmode="numeric" pattern="[0-9]{14}" maxlength="14" required></label>'+
+      '<label>FSSAI certificate photo<input name="licence" type="file" accept="image/*" required></label>'+
+      '<label>Supporting permit or certificate photo (if applicable)<input name="supporting" type="file" accept="image/*"></label>'+
+      '<p class="muted">Use clear photos. Documents are private and submitted details are not an official FSSAI verification. Check applicable documents on <a href="https://foscos.fssai.gov.in/" target="_blank" rel="noopener noreferrer">FoSCoS</a>.</p>':
+      '<p class="muted">Take a live photo. AI checks for one visible face on your device. This checks the photo, not your identity. The photo is saved privately with your registration.</p>'+
+      '<video class="registration-camera" playsinline muted hidden></video><p class="camera-status" role="status"></p>'+
+      '<button class="secondary" type="button" name="camera">'+icon('camera')+' Open camera</button>'+
+      '<button class="secondary" type="button" name="capture" hidden>Capture photo</button>')+
+    '<label class="handoff-check"><input type="checkbox" name="showPublicPhone"> Show my phone number on new listings.</label>'+
+    '<p class="error" role="alert"></p><button class="primary" type="submit">Save registration</button></form>';
+  const form=box.firstElementChild;
+  const error=form.querySelector('.error');
+  let photo,stream;
+  if (!business) {
+    const video=form.querySelector('video'),camera=form.elements.camera,capture=form.elements.capture;
+    const stop=()=>{
+      stream?.getTracks().forEach(track=>track.stop());stream=undefined;video.srcObject=null;video.hidden=true;
+      capture.hidden=true;
+    };
+    stopRegistrationCamera=stop;
+    camera.onclick=async()=>{
+      camera.disabled=true;error.textContent='';
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera unavailable. Open Swap Eat in a supported browser.');
+        const next=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
+        if (!video.isConnected || stopRegistrationCamera!==stop) {next.getTracks().forEach(track=>track.stop());return;}
+        stop();stream=next;
+        video.srcObject=stream;video.hidden=false;
+        await video.play();capture.hidden=false;
+      } catch (err) {
+        stop();
+        error.textContent=err.name==='NotAllowedError'?'Allow camera access to take your household photo.':err.message;
+      } finally {camera.disabled=false;}
+    };
+    capture.onclick=async()=>{
+      capture.disabled=true;error.textContent='';
+      try {
+        const {captureProfilePhoto}=await import('./registration.js?v=handoff-1');
+        photo=await captureProfilePhoto(video);
+        form.querySelector('.camera-status').textContent='Photo captured. One face detected.';
+        stop();
+      } catch (err) {error.textContent=err.message;}
+      finally {capture.disabled=false;}
+    };
+  }
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const button=form.querySelector('[type="submit"]');
+    error.textContent='';
+    const name=accountForm.elements.name.value.trim(),phone=accountForm.elements.phone.value.trim();
+    const providerName=form.elements.providerName.value.trim();
+    if (!name || !phone || !providerName) {error.textContent='Enter your name, phone number, and public display name.';return;}
+    if (!business && !photo) {error.textContent='Capture your photo before saving your registration.';return;}
+    button.disabled=true;
+    try {
+      const documents={kind,photo};
+      if (business) {
+        const files=[...form.elements.photo.files,...form.elements.licence.files,...form.elements.supporting.files];
+        const [businessPhoto,licence,supporting]=await encodePhotos(files);
+        if (!businessPhoto || !licence) throw new Error('Add a photo and the FSSAI certificate.');
+        Object.assign(documents,{photo:businessPhoto,licence,fssai:form.elements.fssai.value.trim()});
+        if (supporting) documents.supporting=supporting;
+      }
+      const updated={name,phone,providerName,provider:business?form.elements.provider.value:'Community',
+        showPublicPhone:form.elements.showPublicPhone.checked};
+      await data.registerProvider(updated,documents);
+      profile={...profile,...updated,registered:true};
+      stopRegistrationCamera?.();
+      toast('Registration saved');
+      render();
+      if (profileResume) {const next=profileResume;profileResume=null;next();}
+    } catch (err) {error.textContent=fail(err);}
+    finally {button.disabled=false;}
+  };
+}
 function account(mode='signin', resume){
-  if(data.isDemo){modal('Profile','<p class="muted">Demo activity stays in this browser.</p>'+
-    '<button type="button" class="secondary impact-profile" data-action="leaderboard">'+icon('trophy')+' Impact leaderboard</button>');return;}
-  if(user){
-    form('Profile','<label>Phone number<input name="phone" type="tel" required value="'+escape(profile?.phone||'')+'"></label><label>Name<input name="name" maxlength="60" required value="'+escape(user.displayName||'')+'"></label><label>Email<input value="'+escape(user.email)+'" readonly></label>','Save profile',async({name,phone})=>{
-      name=name.trim();
-      if(!name)throw new Error('Enter your name.');
-      await data.saveProfile(name,phone);profile={...profile,name,phone:phone.trim()};dialog.close();toast('Profile updated');resume?.();
-    },'<button type="button" class="secondary impact-profile" data-action="leaderboard">'+icon('trophy')+' Impact leaderboard</button>'+
-      '<a class="secondary support-link" href="mailto:swapeatmail@gmail.com">Contact support</a><button type="button" class="secondary" data-action="logout">Sign out</button>');
+  if(user || data.isDemo){
+    if (resume) profileResume=resume;
+    if (dialog.open) dialog.close();
+    go('profile');
     return;
   }
   const reset=mode==='reset', sign=mode==='signin';
@@ -830,6 +1039,14 @@ function account(mode='signin', resume){
   reset?'Send reset link':title,async values=>{
     if(mode==='signup'&&!values.name.trim())throw new Error('Enter your name.');
     await data.authenticate(mode,values.email.trim(),values.password,values.name?.trim());
+    if(mode==='signup'){
+      user=data.signedInUser() || user;
+      profileResume=afterSignIn;
+      afterSignIn=null;
+      dialog.close();
+      go('profile');
+      return;
+    }
     if(!reset && afterSignIn){
       const next=afterSignIn;
       afterSignIn=null;
@@ -842,30 +1059,11 @@ function account(mode='signin', resume){
   },'<button type="button" class="secondary" data-auth="'+(sign?'signup':'signin')+'">'+(sign?'Create account':'Back to sign in')+'</button>'+(!reset?'<button type="button" class="secondary" data-action="google">Continue with Google</button>':'')+(sign?'<button type="button" class="secondary" data-auth="reset">Forgot password?</button>':''));
 }
 function setupProvider(resume=post){
-  const name=profile?.providerName||profile?.name||user.displayName||'';
-  form('Set up your provider profile','<label><span class="field-label">'+icon('store')+' Provider type</span><select name="provider" required>'+
-    '<option value="">Choose provider type</option>'+options(providers,profile?.provider)+'</select></label>'+
-    '<label><span class="field-label">'+icon('user')+' Public display name</span><input name="providerName" required maxlength="60" value="'+escape(name)+'"></label>'+
-    (data.isDemo?'':'<label><span class="field-label">'+icon('phone')+' Phone number</span><input name="phone" type="tel" required maxlength="20" autocomplete="tel" value="'+escape(profile?.phone||'')+'"></label>'+
-      '<label class="show-provider-phone"><input type="checkbox" name="showPublicPhone"> Use this number as the public contact on my new listings</label>'+
-      '<p class="muted">Buyers can see and call your public number. You can remove or change it for each listing.</p>'),
-    'Continue to listing',async values=>{
-      const providerName=values.providerName.trim();
-      if (!providerName || !providers.includes(values.provider)) throw new Error('Enter a provider name and choose a type.');
-      const next={provider:values.provider,providerName,showPublicPhone:values.showPublicPhone==='on'};
-      if (!data.isDemo) {
-        const accountName=(profile?.name||user.displayName||providerName).slice(0,60);
-        const phone=values.phone.trim();
-        try {
-          await data.saveProfile(accountName,phone,next);
-        } catch (error) {
-          if (error.code==='permission-denied') throw new Error('Provider setup could not save. Please sign in again and retry. If it persists, contact Swap Eat.');
-          throw error;
-        }
-        profile={...profile,name:accountName,phone,...next};
-      } else profile={...profile,...next};
-      resume();
-    });
+  if (data.isDemo) {toast('Sign in to set up a provider registration.');return;}
+  profileResume=resume;
+  if(dialog.open)dialog.close();
+  go('profile');
+  $('registrationStart')?.focus();
 }
 function post(source=null,operation='new'){
   const resume=()=>post(source,operation);
@@ -971,7 +1169,7 @@ function details(item){
   const call=available(item)&&nearbyListing(item)&&item.owner!==user?.uid
     ? requested?'<span class="badge">Request sent</span>':'<button class="primary" data-request="'+escape(item.id)+'">'+(item.mode==='Swap'?'Offer a swap':'Request food')+'</button>'
     : '<span class="badge">'+(available(item)&&item.owner===user?.uid?'Your listing':available(item)?'Outside your 3 km pickup area':'Unavailable')+'</span>';
-  modal(item.title,media(item,'modal-photo')+'<div id="listingPhotos" class="photo-gallery"></div><div class="stack"><div class="line">'+icon('pin')+escape(item.area)+' · '+escape(item.providerName||item.provider)+(item.providerName?' · '+escape(item.provider):'')+'</div><div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+'</div><div class="line">'+icon('food')+item.servings+' '+escape(item.unit||'servings')+' · '+money(item)+'</div><div><strong>Ingredients and allergens</strong><p class="detail">'+escape(item.ingredients)+'</p></div><div class="actions">'+call+mapDirections(item,'secondary')+publicContact(item,'secondary')+'</div></div>');
+  modal(item.title,media(item,'modal-photo')+'<div id="listingPhotos" class="photo-gallery"></div><div class="stack"><div class="line">'+icon('pin')+escape(item.area)+' · '+escape(item.providerName||item.provider)+(item.providerName?' · '+escape(item.provider):'')+'</div><div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+'</div><div class="line">'+icon('food')+item.servings+' '+escape(item.unit||'servings')+' · '+money(item)+'</div><div><strong>Ingredients and allergens</strong><p class="detail">'+escape(item.ingredients)+'</p></div><div class="actions">'+call+mapDirections(item,'secondary')+publicContact(item,'secondary')+shareListingButton(item)+'</div></div>');
   const gallery=$('listingPhotos');
   data.getPhotos(item).then(photos=>{
     if(!gallery.isConnected)return;
@@ -1049,10 +1247,11 @@ document.addEventListener('click',async e=>{
   if(!btn)return;
   const d=btn.dataset;
   try{
-    if(btn.id==='account') account();
+    if(btn.id==='account') go('profile');
     if(btn.id==='location'||d.action==='choose-location') openLocation();
     if(d.locationId) chooseAddress(savedAddresses.find(entry=>entry.id===d.locationId));
     if(d.action==='add-address') addAddress();
+    if(d.action==='rename-pin') renamePin();
     if(d.action==='address-location') useDevicePin('addressStatus',setAddressPin);
     if(d.action==='browse-coordinates') placeExactPin(btn,setAddressPin);
     if(d.action==='detect-location'){if(dialog.open)dialog.close();locate();}
@@ -1068,9 +1267,11 @@ document.addEventListener('click',async e=>{
     if(d.tab){requestTab=d.tab;myRequests();loadMatchedPhones();}
     if (d.layout) {browseLayout=d.layout;results();}
     if (d.chat) pickupChat(requests.find(request=>request.id===d.chat));
+    if(d.shareListing) await shareListing(find(d.shareListing));
+    if(d.pickupCode)showPickupCode(requests.find(request=>request.id===d.pickupCode));
     if (d.collected) confirmCollection(requests.find(request=>request.id===d.collected));
     if (d.action==='leaderboard') await leaderboard();
-    if (d.action==='profile') account();
+    if (d.action==='profile') {dialog.close();go('profile');}
     if (d.match) matchDetails(requests.find(request=>request.id===d.match));
     if (d.action==='voice') startVoice(btn);
     if (d.action==='view-pickup') {dialog.close();requestTab='sent';go('requests');}
@@ -1104,13 +1305,13 @@ document.addEventListener('click',async e=>{
         user=result.user;
         const next=afterSignIn;
         afterSignIn=null;
-        if(next)next();else dialog.close();
+        if(next)next();else {dialog.close();go('profile');}
         toast('Signed in');
       }catch(err){$('modal').querySelector('.error').textContent=fail(err);}
       finally{btn.disabled=false;}
     }
     if(d.action==='close'){afterSignIn=null;dialog.close();}
-    if(d.action==='logout'){await data.logout();dialog.close();toast('Signed out');}
+    if(d.action==='logout'){profileResume=null;stopRegistrationCamera?.();await data.logout();dialog.close();toast('Signed out');}
   }catch(err){toast(fail(err));}
 });
 dialog.addEventListener('cancel',()=>{afterSignIn=null;});
@@ -1133,5 +1334,14 @@ data.start((l,r)=>{
   data.expireListings(l);
   render();
   showQueuedMatch();
-},who=>{user=who;profile=null;if(who&&!data.isDemo)data.getProfile().then(p=>{if(user?.uid===who.uid)profile=p;}).catch(err=>toast(fail(err)));render();},err=>toast(fail(err)));
+},who=>{
+  stopRegistrationCamera?.();
+  user=who;profile=null;profileLoading=Boolean(who&&!data.isDemo);
+  if (profileLoading) data.getProfile().then(value=>{
+    if (user?.uid===who.uid) profile=value;
+  }).catch(err=>toast(fail(err))).finally(()=>{
+    if (user?.uid===who.uid) {profileLoading=false;if(view==='profile')render();}
+  });
+  render();
+},err=>toast(fail(err)));
 setInterval(()=>{data.expireListings(listings);if(!dialog.open)render();},15000);

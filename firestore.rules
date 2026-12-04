@@ -67,8 +67,35 @@ service cloud.firestore {
         d.createdAt is int && d.owner == request.auth.uid && active(d);
     }
     match /profiles/{uid} {
+      function registrationPath() {
+        return /databases/$(database)/documents/profiles/$(uid)/registration/private;
+      }
+      match /registration/{entry} {
+        function image(value) {
+          return value is string && value.size() <= 120000 &&
+            value.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+');
+        }
+        function validRegistration(d) {
+          let profile = getAfter(/databases/$(database)/documents/profiles/$(uid)).data;
+          return d.keys().hasOnly(['photo','kind','fssai','licence','supporting']) &&
+            image(d.photo) && profile.registered == true &&
+            (d.kind == 'household' && profile.provider == 'Community' &&
+              !('fssai' in d) && !('licence' in d) && !('supporting' in d) ||
+             d.kind == 'business' && profile.provider in ['Restaurant','Store'] &&
+              d.fssai is string && d.fssai.matches('^[0-9]{14}$') && image(d.licence) &&
+              (!('supporting' in d) || image(d.supporting)));
+        }
+        allow get: if entry == 'private' && signedIn() && request.auth.uid == uid;
+        allow create, update: if entry == 'private' && signedIn() && request.auth.uid == uid &&
+          validRegistration(request.resource.data);
+      }
       allow read, write: if signedIn() && request.auth.uid == uid &&
-        (request.method == 'get' || (request.resource.data.keys().hasOnly(['name','phone','provider','providerName','showPublicPhone']) &&
+        (request.method == 'get' || (request.resource.data.keys().hasOnly(['name','phone','provider','providerName','showPublicPhone','registered']) &&
+          (!('registered' in request.resource.data) ||
+            (request.resource.data.registered == true &&
+              existsAfter(registrationPath()) &&
+              getAfter(registrationPath()).data.kind ==
+                (request.resource.data.provider == 'Community' ? 'household' : 'business'))) &&
           (!('showPublicPhone' in request.resource.data) || request.resource.data.showPublicPhone is bool) &&
           (!('provider' in request.resource.data) || request.resource.data.provider in ['Community','Kitchen','Restaurant','Café','Store']) &&
           (!('providerName' in request.resource.data) || (request.resource.data.providerName is string &&
@@ -131,6 +158,32 @@ service cloud.firestore {
         active(listing);
     }
     match /requests/{id} {
+      function handoffPath(name) {
+        return /databases/$(database)/documents/requests/$(id)/handoff/$(name);
+      }
+      function validHandoff() {
+        let proof = getAfter(handoffPath('confirmation')).data;
+        let code = get(handoffPath('code')).data;
+        return proof.acknowledgedAt == request.time && proof.code == code.code &&
+          code.issuedAt + duration.value(15, 'm') > request.time;
+      }
+      match /handoff/{entry} {
+        function buyerIssuing() {
+          let pickup = get(requestPath(id)).data;
+          let next = request.resource.data;
+          return entry == 'code' && signedIn() && pickup.buyer == request.auth.uid &&
+            pickup.status == 'accepted' && next.keys().hasOnly(['code','issuedAt']) &&
+            next.code is string && next.code.matches('^[0-9]{8}$') && next.issuedAt == request.time;
+        }
+        allow get: if entry == 'code' && signedIn() && get(requestPath(id)).data.buyer == request.auth.uid;
+        allow create: if buyerIssuing();
+        allow update: if buyerIssuing() && resource.data.issuedAt + duration.value(15, 'm') <= request.time;
+        allow create: if entry == 'confirmation' && signedIn() &&
+          get(requestPath(id)).data.owner == request.auth.uid &&
+          get(requestPath(id)).data.status == 'accepted' &&
+          getAfter(requestPath(id)).data.status == 'collected' &&
+          request.resource.data.keys().hasOnly(['code','acknowledgedAt']) && validHandoff();
+      }
       function canReadPickupMessages() {
         let pickup = get(requestPath(id)).data;
         return signedIn() && pickup.status in ['accepted','collected'] &&
@@ -150,6 +203,7 @@ service cloud.firestore {
       }
       allow update: if signedIn() && resource.data.owner == request.auth.uid &&
         resource.data.status == 'accepted' && request.resource.data.status == 'collected' &&
+        validHandoff() &&
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) ||
           (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','impactGrams']) &&
             request.resource.data.impactGrams is int &&
