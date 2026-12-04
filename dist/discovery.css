@@ -288,3 +288,44 @@
 
 .radius-toggle{min-height:34px;white-space:nowrap}
 @media(max-width:480px){.radius-tools{grid-template-columns:minmax(60px,1fr) auto auto;gap:6px 10px}.radius-tools label{grid-column:1/-1}.radius-toggle{padding:5px 9px}}
+
+.welcome-mode{background:#f7f4e9;color:#192a21}
+.welcome-mode>header,.welcome-mode>#bottom{display:none}
+.welcome-mode>#main{max-width:none;width:100%;padding:0;margin:0}
+.welcome-shell{min-height:100svh;max-width:1450px;margin:0 auto;padding:clamp(15px,3vw,48px);display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:center;gap:clamp(24px,6vw,100px)}
+.welcome-story{position:relative;isolation:isolate;display:flex;align-items:end;overflow:hidden;aspect-ratio:1.06;min-height:390px;border-radius:46px 46px 110px 46px;background:#1f3b2e;color:#fff}
+.welcome-image{position:absolute;inset:0;z-index:-2;background-image:url('./welcome-scenes.png');background-size:200% 200%;background-position:0 0}
+.welcome-image[data-slide="1"]{background-position:100% 0}.welcome-image[data-slide="2"]{background-position:0 100%}.welcome-image[data-slide="3"]{background-position:100% 100%}
+.welcome-story::after{position:absolute;inset:0;z-index:-1;content:"";background:linear-gradient(0deg,#0f1d15f5 0%,#162819b9 22%,transparent 66%)}
+.welcome-story-inner{width:100%;padding:clamp(20px,3.8vw,54px)}
+.welcome-story-label{font-size:.68rem;letter-spacing:.16em;font-weight:800;color:#e4f2a4}
+.welcome-story h2{font-size:clamp(1.8rem,4vw,3.3rem);line-height:1.02;letter-spacing:-.055em;max-width:12ch;margin:8px 0}
+.welcome-description{font-size:clamp(.94rem,1.6vw,1.08rem);max-width:33ch;margin:0;color:#edf1e8}
+.welcome-controls{display:flex;align-items:center;gap:16px;margin-top:16px}
+.welcome-pages{display:flex;gap:8px}
+.welcome-pages button{width:10px;height:10px;border:0;border-radius:10px;background:#dce9dca3;padding:0}
+.welcome-pages button[aria-pressed="true"]{width:26px;background:#e2f091}
+.welcome-pause{border:1px solid #eff8e674;background:#112e25;color:#fff;border-radius:17px;padding:5px 10px;font-size:.72rem}
+.welcome-intro{max-width:500px;padding:26px 0}
+.welcome-brand{display:flex;align-items:center;gap:6px;font-size:1.55rem;font-weight:850;letter-spacing:-.045em}
+.welcome-brand img{object-fit:contain;margin-right:6px}.welcome-brand span{color:#365e42;margin-left:-6px}
+.welcome-intro h1{font-size:clamp(3rem,6vw,5.8rem);line-height:.95;letter-spacing:-.075em;margin:32px 0 18px}
+.welcome-intro p{max-width:37ch;color:#42574b;font-size:clamp(1rem,1.9vw,1.2rem)}
+.welcome-buttons{display:flex;flex-wrap:wrap;gap:12px;margin-top:26px}
+.welcome-buttons button{padding:13px 22px;min-width:135px}
+.welcome-buttons .primary{background:#244f39;color:white}
+.welcome-buttons .secondary{background:transparent;border:1px solid #869d87;color:#244f39}
+.listing-camera video{width:min(100%,420px);display:block;border-radius:12px;margin:8px 0;background:#15281d}
+.listing-camera h3,.listing-pickup p{margin:0 0 6px}
+.listing-camera button{margin:4px 4px 4px 0}
+.listing-captures{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
+.listing-captures figure{margin:0;display:grid;gap:4px}
+.listing-captures img{width:90px;height:75px;object-fit:cover;border-radius:8px}
+.listing-pickup{padding:12px;border-radius:10px;background:#eef5ee}
+@media(max-width:720px){
+  .welcome-shell{grid-template-columns:1fr;gap:12px;padding:14px 16px 24px;align-content:start}
+  .welcome-story{min-height:0;aspect-ratio:1.18;border-radius:30px 30px 65px 30px}
+  .welcome-intro{padding:14px 4px}.welcome-intro h1{font-size:clamp(2.7rem,11vw,4.2rem);margin:13px 0}
+  .welcome-brand{font-size:1.2rem}.welcome-brand img{width:32px;height:32px}.welcome-buttons{margin-top:17px}
+  .welcome-buttons button{flex:1 1 120px}
+}

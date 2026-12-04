@@ -28,6 +28,7 @@ service cloud.firestore {
     function canList(d) {
       let profile = get(/databases/$(database)/documents/profiles/$(d.owner)).data;
       return profile.registered == true && goodAddress(profile.address) &&
+        d.location == profile.address.point &&
         d.provider == profile.provider && d.providerName == profile.providerName &&
         (d.provider == 'Community' ||
           (isBusiness(d.provider) && get(reviewPath(d.owner)).data.status == 'approved'));
@@ -200,8 +201,8 @@ service cloud.firestore {
       }
       allow read: if true;
       allow create: if signedIn() && validListing(request.resource.data) && canList(request.resource.data) &&
-        (request.resource.data.photoCount == 0 ||
-          existsAfter(/databases/$(database)/documents/listings/$(listingId)/media/photos));
+        request.resource.data.photoCount > 0 &&
+        existsAfter(/databases/$(database)/documents/listings/$(listingId)/media/photos);
       allow update: if signedIn() && resource.data.owner == request.auth.uid &&
         active(resource.data) && validListing(request.resource.data) && canList(request.resource.data) &&
         request.resource.data.createdAt == resource.data.createdAt &&
@@ -212,6 +213,16 @@ service cloud.firestore {
         resource.data.pickupAt <= request.time.toMillis() &&
         request.resource.data.status == 'expired' &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      function pickupWasCollected() {
+        let pickup=requestPath(resource.data.acceptedRequest);
+        let original=get(pickup).data;
+        let completed=getAfter(pickup).data;
+        return original.status == 'accepted' && completed.status == 'collected' &&
+          original.listing == listingId && original.owner == resource.data.owner;
+      }
+      allow update: if signedIn() && resource.data.owner == request.auth.uid &&
+        resource.data.status in ['reserved','expired'] && request.resource.data.status == 'collected' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && pickupWasCollected();
       allow update: if signedIn() && resource.data.owner == request.auth.uid &&
         (resource.data.status == 'available' || resource.data.status == 'reserved') && (
           (request.resource.data.status == 'removed' &&
@@ -281,6 +292,9 @@ service cloud.firestore {
       allow update: if signedIn() && resource.data.owner == request.auth.uid &&
         resource.data.status == 'accepted' && request.resource.data.status == 'collected' &&
         validHandoff() &&
+        get(listingPath(resource.data.listing)).data.status in ['reserved','expired'] &&
+        getAfter(listingPath(resource.data.listing)).data.status == 'collected' &&
+        getAfter(listingPath(resource.data.listing)).data.acceptedRequest == id &&
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) ||
           (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','impactGrams']) &&
             request.resource.data.impactGrams is int &&

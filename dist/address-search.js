@@ -116,3 +116,19 @@ export function bindAddressSuggestions(input,onSelect) {
   });
   return close;
 }
+
+const localityLookups=new Map();
+export function lookupPlaceName(point){
+  const lat=point.lat.toFixed(2),lon=point.lng.toFixed(2);
+  const key=lat+','+lon;
+  if(!localityLookups.has(key)){
+    const url=new URL('https://photon.komoot.io/reverse');
+    url.search=new URLSearchParams({lat,lon,limit:'1'});
+    localityLookups.set(key,fetch(url).then(response=>response.ok?response.json():null).then(result=>{
+      const place=result?.features?.[0]?.properties;
+      return place?.city||place?.district||place?.county||place?.state||'';
+    }).catch(()=>'')); 
+    if(localityLookups.size>25)localityLookups.delete(localityLookups.keys().next().value);
+  }
+  return localityLookups.get(key);
+}
