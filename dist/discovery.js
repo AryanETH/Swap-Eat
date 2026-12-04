@@ -90,25 +90,27 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
     const id = escape(item.id);
     const place = [item.providerName || item.provider, item.area, distanceLabel(item)].filter(Boolean).map(escape).join(' · ');
     root.innerHTML = `<div class="swipe-shell">
-      <p class="swipe-count" aria-live="polite">${pending.length} ${pending.length === 1 ? 'listing' : 'listings'} to explore</p>
+      <p class="swipe-count" aria-live="polite">${pending.length} ${pending.length === 1 ? 'listing' : 'listings'} nearby</p>
       <article class="swipe-card" tabindex="0" aria-labelledby="swipe-title" aria-describedby="swipe-hint">
-        <div class="swipe-photo">${icon('food')}</div><div class="swipe-progress"></div>
+        <div class="swipe-photo">${icon('food')}</div>
+        <div class="swipe-progress" role="img" hidden></div>
         <button class="swipe-photo-key prev" data-swipe="photo-prev" aria-label="Previous photo">‹</button>
         <button class="swipe-photo-key next" data-swipe="photo-next" aria-label="Next photo">›</button>
         <span class="swipe-stamp" aria-hidden="true"></span>
         <div class="swipe-caption">
-          <div class="swipe-tags"><span class="swipe-tag">${escape(item.category)} · ${escape(price(item))}</span>${dietBadge(item.diet)}</div>
+          <div class="swipe-tags"><span class="swipe-tag">${escape(price(item))}</span>${dietBadge(item.diet)}</div>
           <h2 id="swipe-title">${escape(item.title)}</h2>
-          <p>${place}</p><p>${listingExpiry(item)} · ${escape(item.servings)} ${escape(item.unit || 'servings')}</p>
+          <p class="swipe-place">${icon('pin')}${place}</p>
+          <div class="swipe-pickup-meta">${listingExpiry(item)}<span>${icon('food')} ${escape(item.servings)} ${escape(item.unit || 'servings')}</span></div>
           <div class="swipe-links"><button class="swipe-details" data-item="${id}">Food details ${icon('arrow')}</button>
           ${mapDirections(item,'swipe-details')}${publicContact(item,'swipe-details')}</div>
         </div>
       </article>
       <div class="swipe-dock" aria-label="Listing actions">
-        <button class="secondary" data-swipe="rewind" ${history.length ? '' : 'disabled'}><span aria-hidden="true">↶</span>Undo</button>
-        <button class="secondary" data-swipe="skip"><span aria-hidden="true">×</span>Pass</button>
-        <button class="secondary" data-swipe="save"><span aria-hidden="true">♡</span>Save</button>
-        <button class="primary" data-swipe="basket">${icon('bag')}Basket</button>
+        <button class="swipe-action" data-swipe="rewind" ${history.length ? '' : 'disabled'}><span class="swipe-action-icon">${icon('rewind')}</span>Undo</button>
+        <button class="swipe-action" data-swipe="skip"><span class="swipe-action-icon">${icon('pass')}</span>Pass</button>
+        <button class="swipe-action" data-swipe="save"><span class="swipe-action-icon">${icon('save')}</span>Save</button>
+        <button class="swipe-action" data-swipe="basket"><span class="swipe-action-icon">${icon('bag')}</span>Basket</button>
       </div>
       <p id="swipe-hint">Swipe left to pass, right to save, or up to add to your pickup basket.</p>
     </div>`;
@@ -130,7 +132,10 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
         image.src = photos[photoIndex];
         imageWell.append(image);
       }
-      card.querySelector('.swipe-progress').innerHTML = photos.map((_, index) =>
+      const progress = card.querySelector('.swipe-progress');
+      progress.hidden = photos.length < 2;
+      progress.setAttribute('aria-label','Photo '+(photoIndex+1)+' of '+photos.length);
+      progress.innerHTML = photos.map((_, index) =>
         '<span' + (index === photoIndex ? ' class="current"' : '') + '></span>').join('');
       card.querySelectorAll('.swipe-photo-key').forEach(button => {button.hidden = photos.length < 2;});
     }
