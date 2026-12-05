@@ -1,0 +1,198 @@
+.swap-landing{
+  --landing-gold:#f3cf67;
+  --landing-forest:#204639;
+  --landing-paper:#f7f3e8;
+  color:var(--ink);background:var(--landing-paper);
+  overflow:hidden;
+}
+.landing-top,.landing-main-hero,.landing-guide-section,.landing-share-panel,.landing-bottom{
+  width:min(calc(100% - 88px),1320px);margin-inline:auto;
+}
+.landing-top{
+  display:flex;justify-content:space-between;align-items:center;gap:16px;
+  min-height:78px;border-bottom:1px solid #263b3024;
+}
+.landing-wordmark{
+  display:flex;align-items:center;gap:0;color:var(--dark);font:850 1.45rem Manrope,system-ui,sans-serif;
+  letter-spacing:-.07em;text-decoration:none;white-space:nowrap;
+}
+.landing-wordmark img{margin-right:8px}
+.landing-wordmark span{color:var(--green)}
+.landing-nav{display:flex;gap:clamp(9px,2vw,26px);align-items:center}
+.landing-nav button,.landing-motion-toggle{
+  border:0;background:none;margin:0;padding:7px 0;color:inherit;text-underline-offset:4px;
+  font:750 .85rem Manrope,system-ui,sans-serif;
+}
+.landing-nav button{white-space:nowrap}
+.landing-nav button:hover,.landing-motion-toggle:hover{text-decoration:underline}
+.landing-main-hero{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.03fr);
+  align-items:center;gap:clamp(22px,4vw,62px);padding-block:clamp(34px,5vw,70px);
+}
+.landing-hero-copy{padding-block:28px}
+.landing-hero-copy h1{
+  margin:0;font:850 clamp(3.5rem,7vw,7.25rem)/.96 Manrope,system-ui,sans-serif;
+  letter-spacing:-.092em;color:#21372e;
+}
+.landing-hero-copy h1 em{
+  display:inline-block;font:italic 400 1em/.97 Georgia,serif;color:#3b624e;letter-spacing:-.085em;
+}
+.landing-hero-copy p{
+  max-width:33rem;margin:26px 0 24px;color:#435749;
+  font-size:clamp(.98rem,1.65vw,1.23rem);line-height:1.55;
+}
+.landing-account-buttons{display:flex;flex-wrap:wrap;gap:10px}
+.landing-account-buttons button,.landing-share-panel button{
+  min-height:49px;padding-inline:22px;border-radius:999px;
+}
+.landing-account-buttons .primary{background:var(--landing-forest)}
+.landing-account-buttons .secondary{background:transparent;border-color:#758b7c;color:var(--ink)}
+.landing-bag-stage{
+  position:relative;display:grid;place-items:center;isolation:isolate;
+  min-width:0;min-height:460px;aspect-ratio:1.13;
+  border-radius:34% 34% 30px 30px / 18% 18% 30px 30px;overflow:clip;
+  background:
+    radial-gradient(ellipse at 49% 42%,#59806a 0%,#345b47 48%,transparent 70%),
+    linear-gradient(155deg,#2a5948,var(--landing-forest) 70%);
+}
+.landing-bag-stage::before,.landing-bag-stage::after{
+  content:"";position:absolute;z-index:-1;width:76%;aspect-ratio:1;border:1px solid #e2ead94a;
+  border-radius:50%;top:50%;left:50%;transform:translate(-50%,-50%);
+}
+.landing-bag-stage::after{width:63%;opacity:.67}
+.landing-bag-layer{
+  display:grid;place-items:center;width:76%;height:100%;margin-right:-9%;
+}
+.landing-main-bag{
+  display:block;width:95%;height:auto;max-height:91%;object-fit:contain;
+  filter:drop-shadow(14px 24px 15px #142b226a);transform:rotate(-9deg);
+}
+.landing-accent-bag{
+  position:absolute;left:6%;bottom:7%;width:28%;height:auto;z-index:1;
+  filter:drop-shadow(8px 11px 10px #142b2280);transform:rotate(9deg);
+}
+.landing-strip{
+  display:flex;align-items:stretch;background:var(--landing-gold);color:#273a2b;border-block:1px solid #55492c26;
+}
+.landing-ticker{flex:1;overflow:hidden;padding-block:16px}
+.landing-ticker-track{display:flex;width:max-content}
+.landing-ticker ul{display:flex;align-items:center;justify-content:space-around;min-width:100vw;margin:0;padding:0;list-style:none}
+.landing-ticker li{
+  display:flex;align-items:center;gap:18px;white-space:nowrap;padding-right:18px;
+  font:800 clamp(.9rem,1.9vw,1.16rem) Manrope,system-ui,sans-serif;letter-spacing:-.035em;
+}
+.landing-ticker li::after{content:"";width:6px;height:6px;border-radius:50%;background:#38594e;opacity:.65}
+.landing-motion-toggle{
+  flex:none;align-self:stretch;border-left:1px solid #263b3035;padding:0 clamp(9px,2vw,22px);
+  background:#f7e098;font-size:.76rem;
+}
+.landing-guide-section{padding-block:clamp(55px,8vw,105px)}
+.landing-guide-head{
+  display:flex;align-items:end;justify-content:space-between;gap:22px;margin-bottom:24px;
+}
+.landing-guide-head h2,.landing-share-panel h2{
+  font:850 clamp(2.3rem,5.3vw,5.1rem)/.99 Manrope,system-ui,sans-serif;letter-spacing:-.08em;
+  margin:0;scroll-margin-top:20px;
+}
+.landing-guide-head p,.landing-share-panel p{
+  margin:0;color:#475d4e;font-size:clamp(.93rem,1.5vw,1.1rem);line-height:1.5;
+}
+.landing-guide-head p{max-width:30ch}
+.landing-guide-card{
+  display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);
+  min-height:360px;background:#e4ebe1;border:1px solid #c6d3c5;border-radius:28px;overflow:hidden;
+}
+.landing-scenes{position:relative;overflow:hidden;min-width:0;min-height:324px;touch-action:pan-y;background:#c8d8d1}
+.landing-scene,.landing-scene-photo{position:absolute;inset:0}
+.landing-scene-photo{
+  background-image:url('./welcome-scenes-yellow.webp');
+  background-repeat:no-repeat;background-size:200% 200%;background-position:0 0;
+}
+.landing-scene[data-scene="1"] .landing-scene-photo{background-position:100% 0}
+.landing-scene[data-scene="2"] .landing-scene-photo{background-position:0 100%}
+.landing-scene[data-scene="3"] .landing-scene-photo{background-position:100% 100%}
+.landing-scene-copy{
+  display:grid;align-content:center;gap:26px;padding:clamp(20px,4.5vw,58px);min-width:0;
+}
+.landing-scene-description h3{
+  font:850 clamp(1.8rem,3.1vw,3.35rem)/1.05 Manrope,system-ui,sans-serif;letter-spacing:-.065em;margin:0 0 12px;
+}
+.landing-scene-description p{font-size:clamp(.92rem,1.65vw,1.15rem);line-height:1.5;color:#475d4e;margin:0}
+.landing-scene-controls{display:flex;gap:10px;align-items:center}
+.landing-arrow{
+  display:grid;place-items:center;width:44px;height:44px;padding:0;border:1px solid #90a698;
+  border-radius:50%;background:var(--paper);color:var(--landing-forest);font-size:1rem;
+}
+.landing-scene-dots{display:flex;align-items:center;gap:2px}
+.landing-scene-dots button{
+  display:grid;place-items:center;width:24px;height:38px;border:0;background:none;padding:0;
+}
+.landing-scene-dots button::before{
+  content:"";width:8px;height:8px;border-radius:8px;background:#728c7c;
+}
+.landing-scene-dots button[aria-pressed=true]::before{width:17px;background:var(--landing-forest)}
+.landing-share-panel{
+  position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.55fr);
+  align-items:center;overflow:hidden;min-height:265px;border-radius:26px;
+  background:#ead9bd;margin-bottom:clamp(32px,6vw,72px);
+}
+.landing-share-panel>div{padding:clamp(24px,5vw,60px)}
+.landing-share-panel img{
+  width:min(100%,290px);height:auto;justify-self:center;margin-bottom:-19%;transform:rotate(13deg);
+  filter:drop-shadow(8px 10px 8px #4a3b2a49);
+}
+.landing-share-panel h2{font-size:clamp(2rem,4.6vw,4.35rem)}
+.landing-share-panel p{margin:14px 0 18px;max-width:33ch}
+.landing-bottom{
+  display:flex;justify-content:space-between;gap:12px;padding:20px 0 25px;
+  border-top:1px solid #263b3024;color:#40534a;font-size:.9rem;
+}
+.listing-history h2{font:800 1.15rem Manrope,system-ui,sans-serif;letter-spacing:-.03em;margin:26px 0 10px}
+.swap-landing:not(.motion-off) .landing-hero-copy{animation:landing-arrive 720ms cubic-bezier(.2,.7,.3,1) both}
+.swap-landing:not(.motion-off) .landing-main-bag{animation:landing-float 7s ease-in-out infinite alternate}
+.swap-landing:not(.motion-off) .landing-accent-bag{animation:landing-float-accent 6s ease-in-out infinite alternate}
+.swap-landing:not(.motion-off) .landing-ticker-track{animation:landing-ticker-scroll 35s linear infinite}
+.swap-landing:not(.motion-off) .is-revealed{animation:landing-arrive 650ms cubic-bezier(.2,.7,.3,1) both}
+.swap-landing:not(.motion-off) .landing-ticker:focus-within .landing-ticker-track,
+.swap-landing:not(.motion-off) .landing-strip:hover .landing-ticker-track{animation-play-state:paused}
+.swap-landing.motion-off .landing-ticker{overflow-x:auto}
+@supports(animation-timeline:view()){
+  .swap-landing:not(.motion-off) .landing-bag-layer{
+    animation:landing-bag-drift linear both;animation-timeline:view();animation-range:exit 0% exit 100%;
+  }
+}
+@keyframes landing-arrive{from{opacity:0;translate:0 17px}to{opacity:1;translate:0 0}}
+@keyframes landing-float{from{transform:translateY(4px) rotate(-9deg)}to{transform:translateY(-10px) rotate(-6deg)}}
+@keyframes landing-float-accent{from{transform:translateY(0) rotate(9deg)}to{transform:translateY(-9px) rotate(13deg)}}
+@keyframes landing-ticker-scroll{to{transform:translateX(-50%)}}
+@keyframes landing-bag-drift{from{translate:0 0}to{translate:0 65px}}
+@media(max-width:900px){
+  .landing-top,.landing-main-hero,.landing-guide-section,.landing-share-panel,.landing-bottom{width:calc(100% - 48px)}
+  .landing-bag-stage{min-height:350px}
+}
+@media(max-width:700px){
+  .landing-top,.landing-main-hero,.landing-guide-section,.landing-share-panel,.landing-bottom{width:calc(100% - 34px)}
+  .landing-top{min-height:60px;gap:8px}
+  .landing-wordmark{font-size:1.17rem}
+  .landing-wordmark img{width:27px;height:27px;margin-right:5px}
+  .landing-nav button{font-size:.72rem}
+  .landing-main-hero{grid-template-columns:1fr;gap:22px;padding-block:24px 20px}
+  .landing-hero-copy{padding:0}
+  .landing-hero-copy h1{font-size:clamp(2.7rem,11.7vw,5.8rem)}
+  .landing-hero-copy p{margin:13px 0 17px;max-width:36ch}
+  .landing-account-buttons{flex-wrap:nowrap}
+  .landing-account-buttons button{min-height:45px;flex:1;padding-inline:10px}
+  .landing-bag-stage{min-height:0;aspect-ratio:1.25;border-radius:31% 31% 20px 20px / 16% 16% 20px 20px}
+  .landing-guide-head{display:grid;gap:10px;margin-bottom:16px}
+  .landing-guide-head h2{font-size:clamp(2.1rem,9vw,3.9rem)}
+  .landing-guide-card{grid-template-columns:1fr;min-height:0;border-radius:20px}
+  .landing-scenes{min-height:0;aspect-ratio:1.45}
+  .landing-scene-copy{padding:18px;gap:16px;grid-template-rows:minmax(88px,auto) auto}
+  .landing-share-panel{min-height:210px;grid-template-columns:minmax(0,1fr) minmax(0,.58fr)}
+  .landing-share-panel>div{padding:20px 0 20px 17px}
+  .landing-share-panel img{width:120%;max-width:none;margin-right:-7%}
+  .landing-share-panel h2{font-size:clamp(1.65rem,7.8vw,3rem)}
+}
+@media(prefers-reduced-motion:reduce){
+  .swap-landing *,.swap-landing *::before,.swap-landing *::after{animation:none!important}
+}
