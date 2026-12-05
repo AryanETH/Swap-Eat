@@ -2,6 +2,12 @@ const KEY = 'swap-eat-discovery-v1';
 const photoPattern = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
 const currency = new Intl.NumberFormat('en-IN', {style:'currency', currency:'INR', maximumFractionDigits:2});
 const photosById = new Map();
+const foodOutlines=[
+  'M25 57c-10 0-14-13-6-19-3-10 7-16 14-13 1-11 16-13 22-5 8-7 20-2 21 8 10 0 15 10 11 18 7 8 0 20-10 20H30m5-8c3 18 9 23 19 27 11-5 17-16 18-26M53 84V62m0 14-13-13m13 12 11-11',
+  'M63 36c-10-7-22-1-27 9L20 79c-2 5 1 8 6 5l36-19c10-5 15-18 7-25m-7-7c-1-9 1-15 6-20m0 23c5-10 12-14 20-16m-15 20c6-4 12-4 18-2M44 42l8 8m-17 8 7 7m15-10 8 6',
+  'M27 51c-19-4-18-20-8-26 16-11 52-11 67 0 11 8 10 22-7 26v27c0 5-3 8-8 8H35c-5 0-8-3-8-8zm13-13 9-8m3 10 9-8m4 9 9-8',
+  'M18 45h64c0 23-12 37-32 37S18 68 18 45zm19 37h26m-27-49c-9-9 7-10 0-19m14 19c-8-8 7-11 0-19m14 19c-8-8 7-11 0-19'
+];
 
 function restore() {
   try {
@@ -101,12 +107,22 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
     root.dataset.listing = item?.id || '';
     if (!item) {
       root.innerHTML = `<section class="swipe-empty swipe-finished">
-        <div class="empty-deck-art" aria-hidden="true"><span></span><span></span><span></span></div>
-        <h2>You’ve seen every dish on<br> the menu!</h2>
+        <button class="empty-deck-art" type="button" data-swipe="next-illustration" aria-label="Show another food illustration">
+          <span></span><span></span><span class="empty-food-front" aria-hidden="true">${foodOutlines.map(path=>'<svg viewBox="0 0 100 100"><path d="'+path+'"/></svg>').join('')}</span>
+        </button>
+        <h2>A surplus meal once lived here.</h2>
+        <button class="primary" type="button" data-action="browser-alerts">Notify me about updates</button>
         ${candidates.length ? '<button class="secondary" data-swipe="restart">Review again</button>' : ''}
       </section>`;
       root.onclick = event => {
         const action = event.target.closest('[data-swipe]')?.dataset.swipe;
+        if (action === 'next-illustration') {
+          const front=root.querySelector('.empty-food-front');
+          const art=[...front.children];
+          const current=art.reduce((best,node)=>Number(getComputedStyle(node).opacity)>Number(getComputedStyle(best).opacity)?node:best);
+          const next=(art.indexOf(current)+1)%art.length;
+          front.replaceChildren(...[...art.slice(next),...art.slice(0,next)].map(node=>node.cloneNode(true)));
+        }
         if (action === 'restart') {
           passed.clear();
           history.length = 0;

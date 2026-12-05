@@ -337,16 +337,39 @@ export async function sendPickupMessage(item,text) {
   return F.addDoc(F.collection(ref('requests',item.id),'messages'),{sender,text,sentAt:F.serverTimestamp()});
 }
 
-export async function readLeaderboard() {
-  if (!currentUser) throw new Error('Sign in to view the leaderboard.');
-  const uid = currentUser.uid;
+export function watchLeaderboard(onData,onError) {
   if (isDemo) {
     const own = cache.impactScore || null;
-    return {own, leaders:own ? [{...own,id:uid}] : []};
+    onData(own?[{...own,id:currentUser.uid}]:[]);
+    return ()=>{};
   }
-  const ranking = F.query(list('impactLeaderboard'),F.orderBy('co2eMg','desc'),F.limit(50));
-  const [top, own] = await Promise.all([F.getDocs(ranking),F.getDoc(ref('impactLeaderboard',uid))]);
-  return {own:own.exists() ? own.data() : null,leaders:top.docs.map(doc=>({...doc.data(),id:doc.id}))};
+  let scores,people;
+  const emit=()=>{
+    if(!scores||!people)return;
+    const entries=new Map(scores.map(row=>[row.id,row]));
+    for(const person of people){
+      const score=entries.get(person.id)||{co2eMg:0,foodGrams:0,swaps:0};
+      entries.set(person.id,{...score,...person});
+    }
+    onData([...entries.values()].sort((a,b)=>b.co2eMg-a.co2eMg||a.name.localeCompare(b.name)));
+  };
+  const rows=snap=>snap.docs.map(doc=>({...doc.data(),id:doc.id}));
+  const stopScores=F.onSnapshot(list('impactLeaderboard'),snap=>{scores=rows(snap);emit();},onError);
+  const stopPeople=F.onSnapshot(list('leaderboardProfiles'),snap=>{people=rows(snap);emit();},onError);
+  return ()=>{stopScores();stopPeople();};
+}
+
+export async function getLeaderboardProfile(){
+  if(isDemo)return null;
+  const snap=await F.getDoc(ref('leaderboardProfiles',currentUser.uid));
+  return snap.exists()?snap.data():null;
+}
+
+export async function saveLeaderboardProfile(publicProfile){
+  if(isDemo)throw new Error('Sign in to share a leaderboard profile.');
+  const target=ref('leaderboardProfiles',currentUser.uid);
+  if(publicProfile)await F.setDoc(target,publicProfile);
+  else await F.deleteDoc(target);
 }
 
 function addImpact(previous, listing, requestId, grams) {

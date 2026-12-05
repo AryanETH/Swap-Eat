@@ -1,10 +1,11 @@
-import * as data from './data.js?v=pickup-impact-1';
+import * as data from './data.js?v=community-1';
+import {alertsEnabled,changeAlerts,showAlert} from './web-alerts.js?v=community-1';
 import {bindAddressSuggestions,lookupPlaceName} from './address-search.js?v=welcome-1';
 import {mountWelcome} from './welcome.js?v=pickup-impact-1';
 import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
 import {foodNames,impactSource,landfillImpactMg,listedFoodGrams,pickupImpact} from './impact.js?v=pickup-impact-1';
 import {createMap,getCurrentLocation,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=map-locate-1';
-import {createDiscovery} from './discovery.js?v=menu-empty-1';
+import {createDiscovery} from './discovery.js?v=community-1';
 
 const paths={
   bell:'M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Zm-8 12a2 2 0 0 0 4 0',
@@ -62,6 +63,8 @@ let listings=[], requests=[], user=null, view='', category='All', search='', sor
 const worldCenter = {lat:20,lng:0};
 const locationKey = 'swap-eat-saved-locations-v1';
 let profile=null,profileLoading=false,profileResume=null,stopRegistrationCamera=null;
+let publicLeaderboardProfile=null,stopLeaderboard=null,refreshPersonalImpact=null;
+let alertListingIds=null,alertRequestStates=null,providerStatusSeen=false;
 let authReady=false,listingsReady=false,requestsReady=false,stopPickupScanner=null;
 let marketMap, mapPins, radius, radiusOutline, userMarker, showMap=true, picker;
 let listingCamera=null,welcomeCleanup=null,welcomeKind=null,placeLookupKey='',displayPlace='';
@@ -913,7 +916,9 @@ function renderNotifications(){
       },()=>{},5));
     }
   }
-  if(!$('notificationItems'))main.innerHTML=rowTitle('Notifications')+'<section id="notificationItems"></section>';
+  if(!$('notificationItems'))main.innerHTML=rowTitle('Notifications')+
+    '<div class="notification-settings"><button type="button" class="secondary" data-action="browser-alerts">Notify me about updates</button>'+
+    '<p class="muted">Browser alerts are delivered while Swap Eat is open.</p></div><section id="notificationItems"></section>';
   updateNotifications(pickups);
 }
 function updateNotifications(pickups){
@@ -933,6 +938,43 @@ function updateNotifications(pickups){
     meals.map(item=>'<div class="row"><div><strong>'+escape(item.title)+'</strong><p>New nearby listing</p></div>'+
       '<button class="secondary" data-item="'+escape(item.id)+'">View food</button></div>').join('');
   target.innerHTML=news||'<p class="empty">No notifications yet.</p>';
+}
+function updateAlertButtons(){
+  const enabled=alertsEnabled(user?.uid);
+  document.querySelectorAll('[data-action="browser-alerts"]').forEach(button=>{
+    button.textContent=enabled?'Turn off browser alerts':'Notify me about updates';
+    button.setAttribute('aria-pressed',String(enabled));
+  });
+}
+async function toggleAlerts(button){
+  button.disabled=true;
+  try{
+    const enabled=await changeAlerts(user?.uid);
+    updateAlertButtons();
+    toast(enabled?'Alerts enabled while Swap Eat is open.':'Browser alerts turned off.');
+  }catch(error){toast(error.message);}
+  finally{button.disabled=false;}
+}
+function checkBrowserUpdates(ready){
+  if(!user)return;
+  const uid=user.uid;
+  if(ready?.listings!==false){
+    const active=listings.filter(available);
+    const added=alertListingIds?active.filter(item=>!alertListingIds.has(item.id)&&item.owner!==uid&&nearbyListing(item)):[];
+    alertListingIds=new Set(active.map(item=>item.id));
+    if(added.length)void showAlert(uid,'New surplus food nearby',added.length===1?added[0].title:added.length+' new listings','nearby-food');
+  }
+  if(ready?.requests!==false){
+    const mine=requests.filter(pickup=>pickup.buyer===uid||pickup.owner===uid);
+    for(const pickup of mine){
+      const previous=alertRequestStates?.get(pickup.id);
+      if(alertRequestStates&&previous!==pickup.status&&(previous||pickup.owner===uid)){
+        void showAlert(uid,pickup.status==='pending'?'New pickup request':'Pickup update',
+          (labels[pickup.status]||'Updated')+' · '+pickup.title,'pickup-'+pickup.id);
+      }
+    }
+    alertRequestStates=new Map(mine.map(pickup=>[pickup.id,pickup.status]));
+  }
 }
 function renderLoading(){
   if(!$('main').querySelector('.page-skeleton'))$('main').innerHTML=
@@ -969,6 +1011,7 @@ function render(){
   else if(view==='notifications') renderNotifications();
   else {myRequests();loadMatchedPhones();}
   openSharedListing();
+  updateAlertButtons();
 }
 function navigate(){
   const route=location.hash.slice(1);
@@ -987,7 +1030,13 @@ function openSharedListing(){
   details(item);
 }
 function go(route){if(location.hash==='#'+route) navigate();else location.hash=route;}
+function closeLeaderboard(){
+  stopLeaderboard?.();
+  stopLeaderboard=null;
+  refreshPersonalImpact=null;
+}
 function modal(title,html){
+  closeLeaderboard();
   stopPickupScanner?.();
   stopPickupScanner=null;
   listingCamera?.stop();
@@ -1024,43 +1073,49 @@ function co2Weight(mg) {
   if (mg>0 && mg<1000) return '<0.001 kg CO₂e';
   return impactNumber.format(mg/1000000)+' kg CO₂e';
 }
-async function leaderboard() {
-  if (!user) return;
+const communityImage=/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$|^https:\/\/lh3\.googleusercontent\.com\/[^\s]+$/;
+function avatarMarkup(name,avatar){
+  const initials=String(name||'Swap Eat').trim().split(/\s+/).slice(0,2).map(part=>Array.from(part)[0]||'').join('').toUpperCase();
+  return '<span class="community-avatar" aria-hidden="true"><span>'+escape(initials)+'</span>'+
+    (communityImage.test(avatar||'')?'<img src="'+escape(avatar)+'" alt="" loading="lazy" referrerpolicy="no-referrer">':'')+'</span>';
+}
+function leaderboard(){
+  if(!user)return;
   const uid=user.uid;
   modal('Impact leaderboard',
-    '<p class="muted">All-time ranking by estimated landfill emissions avoided from completed food swaps.</p>'+
-    '<div id="impactResults" aria-live="polite"><p class="muted">Loading leaderboard…</p></div>'+
+    '<p class="muted">Community rankings update live as food swaps are verified.</p>'+
+    '<div id="personalImpact"></div><div id="impactResults" aria-live="polite"><p class="muted">Loading leaderboard…</p></div>'+
     '<details class="impact-method"><summary>How we estimate CO₂e</summary>'+
     '<p>We multiply the food weight confirmed at collection by a U.S. EPA WARM v16 net landfill factor. '+
     'The estimates assume the food would have gone to landfill and exclude pickup travel and food production. Local disposal conditions may differ.</p>'+
     '<ul><li>Meals (mixed food) · 0.551 kg CO₂e per kg</li><li>Bakery (bread proxy) · 1.091 kg CO₂e per kg</li>'+
     '<li>Produce (fruit and vegetables) · 0.254 kg CO₂e per kg</li></ul>'+
-    '<p>Each collected Swap listing credits its provider once using the public provider name. The board shows up to 50 providers.</p>'+
+    '<p>Each collected Swap listing credits its provider once using the public provider name. Members can share a display name and photo from their profile.</p>'+
     '<a href="'+impactSource+'" target="_blank" rel="noopener noreferrer">EPA WARM, Exhibit 1-10</a></details>'+
     '<button type="button" class="secondary impact-back" data-action="profile">Back to profile</button>');
-  const result=$('impactResults');
-  try {
-    const {leaders}=await data.readLeaderboard();
-    if (!dialog.open || !result.isConnected || user?.uid!==uid) return;
+  const result=$('impactResults'),personal=$('personalImpact');
+  refreshPersonalImpact=()=>{
+    const impact=pickupImpact(listings,requests,uid);
+    personal.innerHTML='<div class="impact-summary"><strong>Your pickup credit</strong><span>'+
+      escape(co2Weight(impact.co2eMg))+'</span><small>'+impact.pickups+' verified pickups · '+foodWeight(impact.foodGrams)+' rescued</small></div>';
+  };
+  refreshPersonalImpact();
+  stopLeaderboard=data.watchLeaderboard(leaders=>{
+    if(!result.isConnected||user?.uid!==uid)return;
     let rank=0;
     const rows=leaders.map((entry,index)=>{
-      if (index===0 || entry.co2eMg!==leaders[index-1].co2eMg) rank=index+1;
-      const isYou=entry.id===uid;
-      return '<li class="impact-rank'+(isYou?' impact-you':'')+'"><span class="impact-position">'+rank+'</span>'+
-        '<div><strong>'+escape(entry.name)+(isYou?' (you)':'')+'</strong>'+
-        '<small>'+entry.swaps+(entry.swaps===1?' swap':' swaps')+' · '+foodWeight(entry.foodGrams)+' rescued</small></div>'+
+      if(!index||entry.co2eMg!==leaders[index-1].co2eMg)rank=index+1;
+      const own=entry.id===uid;
+      return '<li class="impact-rank'+(own?' impact-you':'')+'"><span class="impact-position">'+rank+'</span>'+
+        avatarMarkup(entry.name,entry.avatar)+'<div><strong>'+escape(entry.name)+(own?' (you)':'')+'</strong>'+
+        '<small>'+entry.swaps+' verified '+(entry.swaps===1?'swap':'swaps')+'</small></div>'+
         '<strong>'+escape(co2Weight(entry.co2eMg))+'</strong></li>';
     }).join('');
-    const earned=pickupImpact(listings,requests,uid);
-    result.innerHTML='<div class="impact-summary"><strong>Your pickup credit</strong>'+
-      '<span>'+escape(co2Weight(earned.co2eMg))+'</span><small>'+
-      earned.pickups+' verified '+(earned.pickups===1?'pickup':'pickups')+' · '+foodWeight(earned.foodGrams)+' rescued</small></div>'+
-      (rows?'<ol class="impact-ranks" aria-label="Leaderboard rankings">'+rows+'</ol>':
-        '<p class="muted">The first completed swap with a recorded food weight will appear here.</p>');
-  } catch {
-    if (dialog.open && result.isConnected && user?.uid===uid)
-      result.innerHTML='<p role="status">Leaderboard unavailable. <button type="button" class="secondary" data-action="leaderboard">Try again</button></p>';
-  }
+    result.innerHTML=rows?'<ol class="impact-ranks community-ranks" aria-label="Leaderboard rankings">'+rows+'</ol>':
+      '<p class="muted">Community members and verified scores will appear here.</p>';
+  },()=>{
+    if(result.isConnected)result.innerHTML='<p role="status">Leaderboard unavailable. <button type="button" class="secondary" data-action="leaderboard">Try again</button></p>';
+  });
 }
 const foodRoleNotice='Swap Eat connects the parties. Each party is responsible for their role in the handoff. Your rights under applicable law still apply.';
 
@@ -1159,16 +1214,77 @@ function reviewStatus(){
   return ({approved:'Verified by Swap Eat',rejected:'Documents need resubmission',pending:'Awaiting document review'})[providerReview?.status]||
     'Awaiting document review';
 }
+function profileOverview(){
+  const name=publicLeaderboardProfile?.name||profile?.name||user.displayName||'Swap Eat member';
+  const avatar=publicLeaderboardProfile?.avatar||user.photoURL;
+  const impact=pickupImpact(listings,requests,user.uid);
+  const listed=listings.filter(item=>item.owner===user.uid&&available(item)).length;
+  return '<div class="profile-identity">'+avatarMarkup(name,avatar)+'<div><h2>'+escape(name)+'</h2>'+
+    '<p>'+escape(profile?.provider||'Swap Eat member')+'</p></div></div>'+
+    '<dl class="profile-stats"><div><dt>Active listings</dt><dd>'+listed+'</dd></div>'+
+    '<div><dt>Verified pickups</dt><dd>'+impact.pickups+'</dd></div>'+
+    '<div><dt>Estimated pickup credit</dt><dd>'+escape(co2Weight(impact.co2eMg))+'</dd></div></dl>'+
+    '<div class="profile-overview-actions">'+
+    '<button type="button" class="secondary impact-profile" data-action="leaderboard">'+icon('trophy')+' Impact leaderboard</button>'+
+    (data.isDemo?'':'<button type="button" class="secondary" data-action="edit-community-profile">Leaderboard profile</button>')+
+    '</div>';
+}
+function refreshProfileOverview(){
+  const overview=$('profileOverview');
+  if(!overview||!user)return;
+  const markup=profileOverview();
+  if(overviewMarkup===markup)return;
+  overview.innerHTML=overviewMarkup=markup;
+}
+let overviewMarkup='';
+function editCommunityProfile(){
+  if(!user||data.isDemo)return;
+  const uid=user.uid;
+  const current=publicLeaderboardProfile;
+  const googlePhoto=communityImage.test(user.photoURL||'')?user.photoURL:'';
+  const name=current?.name||user.displayName||profile?.name||'';
+  form('Leaderboard profile',
+    '<p class="muted">Your display name and photo are visible to signed-in members on the leaderboard.</p>'+
+    '<label>Display name<input name="displayName" required maxlength="60" value="'+escape(name)+'"></label>'+
+    '<label>Profile photo<input type="file" name="avatar" accept="image/*"></label>'+
+    (googlePhoto?'<label class="toggle"><input type="checkbox" name="useGooglePhoto"> Use my Google photo</label>':'')+
+    (current?.avatar?'<label class="toggle"><input type="checkbox" name="clearPhoto"> Remove current photo</label>':''),
+    'Save leaderboard profile',async values=>{
+      const displayName=values.displayName.trim();
+      if(!displayName)throw new Error('Enter a display name.');
+      const [upload]=values.avatar?.size?await encodePhotos([values.avatar]):[];
+      const avatar=upload||(values.useGooglePhoto?googlePhoto:values.clearPhoto?'':current?.avatar||'');
+      if(user?.uid!==uid)return;
+      const next={name:displayName,avatar};
+      await data.saveLeaderboardProfile(next);
+      if(user?.uid!==uid)return;
+      publicLeaderboardProfile=next;
+      dialog.close();
+      refreshProfileOverview();
+      toast('Leaderboard profile saved.');
+    },current?'<button type="button" class="secondary" data-action="remove-community-profile">Remove leaderboard profile</button>':'');
+}
+async function removeCommunityProfile(){
+  if(!user||!publicLeaderboardProfile)return;
+  const uid=user.uid;
+  await data.saveLeaderboardProfile(null);
+  if(user?.uid!==uid)return;
+  publicLeaderboardProfile=null;
+  dialog.close();
+  refreshProfileOverview();
+  toast('Leaderboard profile removed.');
+}
 function renderProfile(){
   const main=$('main');
   const key=[user?.uid||'guest',profileLoading,Boolean(profile?.registered),providerReview?.status||'',adminAllowed,profile?.address?.label||''].join(':');
-  if (main.querySelector('.profile-page')?.dataset.profileKey===key) return;
+  if (main.querySelector('.profile-page')?.dataset.profileKey===key) {refreshProfileOverview();return;}
   stopRegistrationCamera?.();
   main.innerHTML='<section class="profile-page" data-profile-key="'+escape(key)+'">'+rowTitle('Profile')+'</section>';
   const page=main.firstElementChild;
   if (profileLoading) {page.insertAdjacentHTML('beforeend','<p role="status">Loading profile…</p>');return;}
   if (!user) {page.insertAdjacentHTML('beforeend',noAccount());return;}
   page.insertAdjacentHTML('beforeend',
+    '<section class="profile-overview" id="profileOverview" aria-label="Your Swap Eat profile"></section>'+
     '<div class="profile-columns"><section class="profile-panel"><h2>Account details</h2>'+
     (data.isDemo?'<p class="muted">Demo data stays in this browser.</p>':
       '<form class="stack" id="profileDetails">'+
@@ -1178,12 +1294,13 @@ function renderProfile(){
       '<p class="error" role="alert"></p><button class="primary" type="submit">Save profile</button></form>'+
       (profile?.name&&profile?.phone?'<button class="secondary" data-action="edit-profile-address">'+icon('pin')+' Edit address</button>':''))+
     '</section><section class="profile-panel"><h2>Your activity</h2><div class="stack">'+
-    '<button type="button" class="secondary impact-profile" data-action="leaderboard">'+icon('trophy')+' Impact leaderboard</button>'+
     '<button type="button" class="secondary" data-route="notifications">Notifications</button>'+
     (adminAllowed?'<button type="button" class="secondary" data-route="admin">Admin review</button>':'')+
     '<a class="secondary support-link" href="mailto:swapeatmail@gmail.com">Contact support</a>'+
     (data.isDemo?'':'<button type="button" class="secondary" data-action="logout">Sign out</button>')+
     '</div></section></div>');
+  overviewMarkup='';
+  refreshProfileOverview();
   if (data.isDemo) return;
   const form=$('profileDetails');
   form.onsubmit=async event=>{
@@ -1196,6 +1313,7 @@ function renderProfile(){
     try {
       await data.saveProfile(name,phone);
       profile={...profile,name,phone};
+      refreshProfileOverview();
       toast('Profile updated');
       if (profile?.provider && profileResume) {
         const next=profileResume;profileResume=null;next();
@@ -1604,7 +1722,10 @@ document.addEventListener('click',async e=>{
     if(d.shareListing) await shareListing(find(d.shareListing));
     if(d.pickupCode)showPickupCode(requests.find(request=>request.id===d.pickupCode));
     if (d.collected) confirmCollection(requests.find(request=>request.id===d.collected));
-    if (d.action==='leaderboard') await leaderboard();
+    if (d.action==='leaderboard') leaderboard();
+    if (d.action==='browser-alerts') await toggleAlerts(btn);
+    if (d.action==='edit-community-profile') editCommunityProfile();
+    if (d.action==='remove-community-profile') await removeCommunityProfile();
     if (d.action==='profile') {dialog.close();go('profile');}
     if (d.match) matchDetails(requests.find(request=>request.id===d.match));
     if (d.action==='voice') startVoice(btn);
@@ -1659,6 +1780,7 @@ document.addEventListener('click',async e=>{
 dialog.addEventListener('cancel',()=>{afterSignIn=null;});
 dialog.addEventListener('close',()=>{
   if(dialog.open)return;
+  closeLeaderboard();
   stopPickupScanner?.();
   stopPickupScanner=null;
   picker?.remove();
@@ -1695,6 +1817,8 @@ data.start((l,r,ready)=>{
     if (request.status==='accepted' && pending.has(request.id)) matchQueue.push(request.id);
   }
   syncCollectedListings(l,r);
+  checkBrowserUpdates(ready);
+  refreshPersonalImpact?.();
   if (chatRequestId) {
     const updated = requests.find(request => request.id === chatRequestId);
     if (!updated || !['accepted','collected'].includes(updated.status)) dialog.close();
@@ -1706,16 +1830,25 @@ data.start((l,r,ready)=>{
 },who=>{
   stopRegistrationCamera?.();
   stopPrivateUpdates();
+  closeLeaderboard();
   clearNotificationListeners();
-  providerReview=null;adminAllowed=false;
+  providerReview=null;adminAllowed=false;providerStatusSeen=false;
   authReady=true;
-  user=who;profile=null;profileLoading=Boolean(who&&!data.isDemo);
+  user=who;profile=null;publicLeaderboardProfile=null;alertListingIds=alertRequestStates=null;profileLoading=Boolean(who&&!data.isDemo);
   if(!gpsLocation)position=selectedAddress()?.point;
   if(who&&!data.isDemo)stopPrivateUpdates=data.watchProviderAccess(who.uid,value=>{
-    if(user?.uid===who.uid){providerReview=value;render();}
+    if(user?.uid!==who.uid)return;
+    const updated=providerStatusSeen&&value?.status&&value.status!==providerReview?.status;
+    providerStatusSeen=true;
+    providerReview=value;
+    if(updated)void showAlert(who.uid,'Provider registration update',reviewStatus(),'provider-review');
+    render();
   },allowed=>{
     if(user?.uid===who.uid){adminAllowed=allowed;render();}
   },err=>toast(fail(err)));
+  if(who&&!data.isDemo) data.getLeaderboardProfile().then(value=>{
+    if(user?.uid===who.uid){publicLeaderboardProfile=value;render();}
+  }).catch(()=>{});
   if (profileLoading) data.getProfile().then(value=>{
     if (user?.uid===who.uid) {
       profile=value;
