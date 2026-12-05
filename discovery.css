@@ -644,9 +644,7 @@ img.image-loading{color:transparent}
   margin-inline:clamp(12px,4vw,32px);
 }
 .pin-picker-fields{padding-top:10px}
-.pin-picker-row{display:flex;align-items:center;justify-content:space-between;gap:9px;margin-top:7px}
-.pin-picker-row p{font-size:.82rem;margin:0}
-.pin-picker-row button{min-height:34px;font-size:.75rem;padding:5px 8px}
+.pin-picker-row{font-size:.82rem;margin:7px 0 0}
 .pin-coordinates{margin:6px 0;font-size:.8rem}
 .pin-coordinates summary{cursor:pointer}
 .pin-coordinates .coordinate-picker{margin-top:7px}
@@ -661,8 +659,12 @@ img.image-loading{color:transparent}
 .pin-search{display:flex;align-items:end;gap:8px}
 .pin-search label{flex:1;min-width:0}
 .pin-search button{height:43px}
+.pickup-pin-marker{
+  position:absolute;z-index:450;top:50%;left:50%;width:32px;height:37px;
+  transform:translate(-50%,-100%);pointer-events:none;
+}
 .pickup-pin-marker span{
-  display:block;width:26px;height:26px;margin:3px auto 0;
+  display:block;width:26px;height:26px;margin:6px auto 0;
   border:2px solid var(--paper);border-radius:50% 50% 50% 0;
   transform:rotate(-45deg);background:var(--green);box-shadow:0 2px 7px #202d2866;
 }
