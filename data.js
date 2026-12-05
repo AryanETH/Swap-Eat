@@ -337,26 +337,28 @@ export async function sendPickupMessage(item,text) {
   return F.addDoc(F.collection(ref('requests',item.id),'messages'),{sender,text,sentAt:F.serverTimestamp()});
 }
 
-export function watchLeaderboard(onData,onError) {
-  if (isDemo) {
-    const own = cache.impactScore || null;
-    onData(own?[{...own,id:currentUser.uid}]:[]);
-    return ()=>{};
+export function watchLeaderboardProfiles(onData,onError){
+  if(isDemo){onData([]);return ()=>{};}
+  const query=F.query(list('leaderboardProfiles'),F.where('public','==',true));
+  return F.onSnapshot(query,snapshot=>onData(snapshot.docs.map(doc=>{
+    const {name,avatar}=doc.data();
+    return {id:doc.id,name,avatar};
+  })),onError);
+}
+
+const syncingWeights=new Set();
+export function syncCollectedWeights(listings,requests,uid){
+  if(isDemo||!uid)return;
+  const foodById=new Map(listings.map(food=>[food.id,food]));
+  for(const pickup of requests){
+    if(pickup.owner!==uid||pickup.status!=='collected'||!Number.isInteger(pickup.impactGrams))continue;
+    const listing=foodById.get(pickup.listing);
+    if(listing?.status!=='collected'||listing.acceptedRequest!==pickup.id||
+      listing.impactGrams!==undefined||syncingWeights.has(listing.id))continue;
+    syncingWeights.add(listing.id);
+    F.updateDoc(ref('listings',listing.id),{impactGrams:pickup.impactGrams})
+      .catch(()=>{}).finally(()=>syncingWeights.delete(listing.id));
   }
-  let scores,people;
-  const emit=()=>{
-    if(!scores||!people)return;
-    const entries=new Map(scores.map(row=>[row.id,row]));
-    for(const person of people){
-      const score=entries.get(person.id)||{co2eMg:0,foodGrams:0,swaps:0};
-      entries.set(person.id,{...score,...person});
-    }
-    onData([...entries.values()].sort((a,b)=>b.co2eMg-a.co2eMg||a.name.localeCompare(b.name)));
-  };
-  const rows=snap=>snap.docs.map(doc=>({...doc.data(),id:doc.id}));
-  const stopScores=F.onSnapshot(list('impactLeaderboard'),snap=>{scores=rows(snap);emit();},onError);
-  const stopPeople=F.onSnapshot(list('leaderboardProfiles'),snap=>{people=rows(snap);emit();},onError);
-  return ()=>{stopScores();stopPeople();};
 }
 
 export async function getLeaderboardProfile(){
@@ -465,7 +467,7 @@ export async function completePickup(item, code, grams = null) {
       cache.impactScore=addImpact(cache.impactScore,listing,item.id,grams);
       original.impactGrams=grams;
     }
-    if (listing) listing.status='collected';
+    if (listing) Object.assign(listing,{status:'collected',...(grams===null?{}:{impactGrams:grams})});
     original.status='collected';
     delete cache.pickupCodes[item.id];
     if(cache.pickupAttempts)delete cache.pickupAttempts[item.id];
@@ -488,7 +490,7 @@ export async function completePickup(item, code, grams = null) {
       const score = (await tx.get(scoreRef)).data();
       tx.set(scoreRef,addImpact(score,listing,item.id,grams));
     }
-    tx.update(listingRef,{status:'collected'});
+    tx.update(listingRef,{status:'collected',...(grams===null?{}:{impactGrams:grams})});
     tx.set(F.doc(target,'handoff','confirmation'),{code,acknowledgedAt:F.serverTimestamp()});
     tx.update(target,{status:'collected',...(grams===null?{}:{impactGrams:grams})});
   });

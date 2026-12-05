@@ -24,24 +24,53 @@ export function listedFoodGrams(listing) {
   return grams >= 1 && grams <= maxFoodGrams ? grams : null;
 }
 
+function collectedFoodGrams(food,actual=food?.impactGrams){
+  if(food?.status!=='collected'||!Object.hasOwn(landfillFactors,food.category))return null;
+  return Number.isInteger(actual)&&actual>=1&&actual<=maxFoodGrams?actual:listedFoodGrams(food);
+}
+
+function addCollectedFood(totals,food,grams){
+  totals.pickups++;
+  totals.foodGrams+=grams;
+  totals.co2eMg+=landfillImpactMg(food.category,grams);
+}
+
+const emptyImpact=()=>({pickups:0,foodGrams:0,co2eMg:0});
+
 export function pickupImpact(listings,requests,uid){
   const foods=new Map(listings.map(item=>[item.id,item]));
   const tracked=new Set();
-  const totals={pickups:0,foodGrams:0,co2eMg:0};
+  const totals=emptyImpact();
   if(!uid)return totals;
   for(const request of requests){
     if(request.owner!==uid||request.buyer===uid||request.status!=='collected'||tracked.has(request.listing))continue;
     const food=foods.get(request.listing);
-    if(food?.status!=='collected'||food.owner!==uid||!Object.hasOwn(landfillFactors,food.category))continue;
-    const actual=request.impactGrams;
-    const grams=Number.isInteger(actual)&&actual>=1&&actual<=maxFoodGrams?actual:listedFoodGrams(food);
+    if(food?.owner!==uid)continue;
+    const grams=collectedFoodGrams(food,request.impactGrams);
     if(!grams)continue;
     tracked.add(request.listing);
-    totals.pickups++;
-    totals.foodGrams+=grams;
-    totals.co2eMg+=landfillImpactMg(food.category,grams);
+    addCollectedFood(totals,food,grams);
   }
   return totals;
+}
+
+export function rankPickupImpact(listings,profiles){
+  const entries=new Map();
+  for(const food of listings){
+    const grams=collectedFoodGrams(food);
+    if(!grams||!food.owner)continue;
+    const row=entries.get(food.owner)||{id:food.owner,...emptyImpact()};
+    if(!row.name||food.createdAt>row.nameDate){
+      row.name=food.providerName||'Swap Eat member';
+      row.nameDate=food.createdAt;
+    }
+    addCollectedFood(row,food,grams);
+    entries.set(food.owner,row);
+  }
+  for(const person of profiles){
+    entries.set(person.id,{...emptyImpact(),...entries.get(person.id),...person});
+  }
+  return [...entries.values()].sort((a,b)=>b.co2eMg-a.co2eMg||a.name.localeCompare(b.name)||a.id.localeCompare(b.id)).slice(0,50);
 }
 
 export function landfillImpactMg(category, grams) {

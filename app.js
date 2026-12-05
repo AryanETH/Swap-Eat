@@ -1,10 +1,11 @@
-import * as data from './data.js?v=community-1';
+import * as data from './data.js?v=public-impact-1';
 import {alertsEnabled,changeAlerts,showAlert} from './web-alerts.js?v=community-1';
 import {bindAddressSuggestions,lookupPlaceName} from './address-search.js?v=welcome-1';
-import {mountWelcome} from './welcome.js?v=pickup-impact-1';
+import {mountWelcome} from './welcome.js?v=public-impact-1';
 import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
-import {foodNames,impactSource,landfillImpactMg,listedFoodGrams,pickupImpact} from './impact.js?v=pickup-impact-1';
+import {foodNames,impactSource,landfillImpactMg,listedFoodGrams,pickupImpact,rankPickupImpact} from './impact.js?v=public-impact-1';
 import {createMap,getCurrentLocation,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=map-locate-1';
+import {mountRequestPhotos} from './request-photos.js?v=public-impact-1';
 import {createDiscovery} from './discovery.js?v=listing-cta-1';
 
 const paths={
@@ -737,23 +738,17 @@ function renderRequestPhotos(main){
     loadListingPhotos(listing).then(photos=>{
       if(!gallery.isConnected)return;
       placeholder?.classList.remove('thumbnail-loading');
-      const images=photos.filter(photo=>listingPhotoPattern.test(photo)).map((photo,index)=>{
-        const image=new Image();
-        image.alt=listing.title+' photo '+(index+1);
-        image.loading='lazy';
-        image.decoding='async';
-        image.src=photo;
-        return image;
-      });
-      if(images.length)gallery.replaceChildren(...images);
+      const images=[...new Set(photos.filter(photo=>listingPhotoPattern.test(photo)))];
+      if(images.length)mountRequestPhotos(gallery,listing.title,images);
     });
   }
 }
+let requestPresentation='';
 function myRequests(){
   const main=$('main');
   const received=requestTab==='received';
   const items=user?requests.filter(r=>r[received?'owner':'buyer']===user.uid).sort((a,b)=>b.createdAt-a.createdAt):[];
-  main.innerHTML=rowTitle('Requests')+(!user?noAccount():'<div class="chips">'+['sent','received'].map(x=>'<button class="chip" aria-pressed="'+(requestTab===x)+'" data-tab="'+x+'">'+(x==='sent'?'Sent':'Received')+'</button>').join('')+'</div>'+
+  const markup=rowTitle('Requests')+(!user?noAccount():'<div class="chips">'+['sent','received'].map(x=>'<button class="chip" aria-pressed="'+(requestTab===x)+'" data-tab="'+x+'">'+(x==='sent'?'Sent':'Received')+'</button>').join('')+'</div>'+
   (items.length?items.map(r=>{
     const listing=find(r.listing);
     const closed=r.status==='pending' && !available(listing);
@@ -777,7 +772,13 @@ function myRequests(){
     (r.status==='accepted' && !received?'<button class="primary" data-pickup-code="'+id+'">Get pickup code</button><button class="secondary" data-match="'+id+'">View pickup</button>'+mapDirections(listing,'secondary'):'')+
     (r.status==='accepted' && received?'<button class="secondary" data-release="'+id+'">Reopen listing</button>':'')+(r.status==='pending'?(received?(!closed?'<button class="primary" data-accept="'+id+'">Accept</button>':'')+'<button class="secondary" data-response="declined" data-id="'+id+'">Decline</button>':'<button class="secondary" data-response="cancelled" data-id="'+id+'">Cancel</button>'):'')+'</div></div></article>';
   }).join(''):'<div class="empty">No '+requestTab+' requests.</div>'));
-  renderRequestPhotos(main);
+  if(main.querySelector('.request-content')&&requestPresentation===markup)return;
+  requestPresentation=markup;
+  const content=document.createElement('section');
+  content.className='request-content';
+  content.innerHTML=markup;
+  main.replaceChildren(content);
+  renderRequestPhotos(content);
 }
 function closeChatSubscription() {
   stopChat?.();
@@ -1002,6 +1003,7 @@ function render(){
       welcomeCleanup=mountWelcome($('main'),Boolean(registrationGate));
       welcomeKind=kind;
     }
+    if(location.hash==='#leaderboard')openSharedListing();
     return;
   }
   if(welcomeCleanup){welcomeCleanup();welcomeCleanup=null;welcomeKind=null;$('main').replaceChildren();}
@@ -1029,6 +1031,10 @@ function navigate(){
 let lastSharedHash='';
 function openSharedListing(){
   const hash=location.hash;
+  if(hash==='#leaderboard'){
+    if(hash!==lastSharedHash&&!dialog.open){lastSharedHash=hash;leaderboard();}
+    return;
+  }
   if (!hash.startsWith('#listing/')) {lastSharedHash='';return;}
   if (hash===lastSharedHash || dialog.open) return;
   const item=listings.find(row=>encodeURIComponent(row.id)===hash.slice(9));
@@ -1087,40 +1093,49 @@ function avatarMarkup(name,avatar){
     (communityImage.test(avatar||'')?'<img src="'+escape(avatar)+'" alt="" loading="lazy" referrerpolicy="no-referrer">':'')+'</span>';
 }
 function leaderboard(){
-  if(!user)return;
-  const uid=user.uid;
+  const uid=user?.uid;
   modal('Impact leaderboard',
-    '<p class="muted">Community rankings update live as food swaps are verified.</p>'+
-    '<div id="personalImpact"></div><div id="impactResults" aria-live="polite"><p class="muted">Loading leaderboard…</p></div>'+
+    '<p class="muted">Top 50 by estimated CO₂e avoided from collected food.</p>'+
+    (uid?'<div id="personalImpact"></div>':'')+
+    '<div id="impactResults" aria-live="polite"><p class="muted">Loading leaderboard.</p></div>'+
     '<details class="impact-method"><summary>How we estimate CO₂e</summary>'+
-    '<p>We multiply the food weight confirmed at collection by a U.S. EPA WARM v16 net landfill factor. '+
-    'The estimates assume the food would have gone to landfill and exclude pickup travel and food production. Local disposal conditions may differ.</p>'+
-    '<ul><li>Meals (mixed food) · 0.551 kg CO₂e per kg</li><li>Bakery (bread proxy) · 1.091 kg CO₂e per kg</li>'+
-    '<li>Produce (fruit and vegetables) · 0.254 kg CO₂e per kg</li></ul>'+
-    '<p>Each collected Swap listing credits its provider once using the public provider name. Members can share a display name and photo from their profile.</p>'+
+    '<p>We multiply the food weight by a U.S. EPA WARM v16 net landfill factor. We use verified pickup weights where available and estimate portions for supported food names.</p>'+
+    '<ul><li>Meals (mixed food) &middot; 0.551 kg CO₂e per kg</li><li>Bakery (bread proxy) &middot; 1.091 kg CO₂e per kg</li>'+
+    '<li>Produce (fruit and vegetables) &middot; 0.254 kg CO₂e per kg</li></ul>'+
+    '<p>The estimate assumes the food would have gone to landfill. It excludes pickup travel and food production.</p>'+
     '<a href="'+impactSource+'" target="_blank" rel="noopener noreferrer">EPA WARM, Exhibit 1-10</a></details>'+
-    '<button type="button" class="secondary impact-back" data-action="profile">Back to profile</button>');
+    (uid?'<button type="button" class="secondary impact-back" data-action="profile">Back to profile</button>':''));
   const result=$('impactResults'),personal=$('personalImpact');
+  let people;
   refreshPersonalImpact=()=>{
-    const impact=pickupImpact(listings,requests,uid);
-    personal.innerHTML='<div class="impact-summary"><strong>Your pickup credit</strong><span>'+
-      escape(co2Weight(impact.co2eMg))+'</span><small>'+impact.pickups+' verified pickups · '+foodWeight(impact.foodGrams)+' rescued</small></div>';
-  };
-  refreshPersonalImpact();
-  stopLeaderboard=data.watchLeaderboard(leaders=>{
-    if(!result.isConnected||user?.uid!==uid)return;
+    if(personal){
+      const impact=pickupImpact(listings,requests,uid);
+      personal.innerHTML='<div class="impact-summary"><strong>Your pickup credit</strong><span>'+
+        escape(co2Weight(impact.co2eMg))+'</span><small>'+impact.pickups+' '+(impact.pickups===1?'pickup':'pickups')+
+        ' &middot; '+foodWeight(impact.foodGrams)+' rescued</small></div>';
+    }
+    if(!people||!listingsReady)return;
+    const leaders=rankPickupImpact(listings,people);
     let rank=0;
     const rows=leaders.map((entry,index)=>{
       if(!index||entry.co2eMg!==leaders[index-1].co2eMg)rank=index+1;
       const own=entry.id===uid;
       return '<li class="impact-rank'+(own?' impact-you':'')+'"><span class="impact-position">'+rank+'</span>'+
         avatarMarkup(entry.name,entry.avatar)+'<div><strong>'+escape(entry.name)+(own?' (you)':'')+'</strong>'+
-        '<small>'+entry.swaps+' verified '+(entry.swaps===1?'swap':'swaps')+'</small></div>'+
+        '<small>'+entry.pickups+' '+(entry.pickups===1?'pickup':'pickups')+'</small></div>'+
         '<strong>'+escape(co2Weight(entry.co2eMg))+'</strong></li>';
     }).join('');
-    result.innerHTML=rows?'<ol class="impact-ranks community-ranks" aria-label="Leaderboard rankings">'+rows+'</ol>':
-      '<p class="muted">Community members and verified scores will appear here.</p>';
+    const markup=rows?'<ol class="impact-ranks community-ranks" aria-label="Leaderboard rankings">'+rows+'</ol>':
+      '<p class="muted">Community members and collected meals will appear here.</p>';
+    if(result.innerHTML!==markup)result.innerHTML=markup;
+  };
+  refreshPersonalImpact();
+  stopLeaderboard=data.watchLeaderboardProfiles(profiles=>{
+    if(!result.isConnected||user?.uid!==uid)return;
+    people=profiles;
+    refreshPersonalImpact();
   },()=>{
+    people=null;
     if(result.isConnected)result.innerHTML='<p role="status">Leaderboard unavailable. <button type="button" class="secondary" data-action="leaderboard">Try again</button></p>';
   });
 }
@@ -1180,7 +1195,8 @@ function confirmCollection(item) {
       }
       collectedListingIds.add(item.listing);
       collectedPickupIds.add(item.id);
-      syncCollectedListings(listings,requests.map(row=>row.id===item.id&&grams!==null?{...row,impactGrams:grams}:row));
+      syncCollectedListings(listings.map(food=>food.id===item.listing&&grams!==null?{...food,impactGrams:grams}:food),
+        requests.map(row=>row.id===item.id&&grams!==null?{...row,impactGrams:grams}:row));
       dialog.close();
       render();
       toast(scores||ready?'Pickup collected. Estimated CO₂e credit added.':'Pickup marked as collected.');
@@ -1251,18 +1267,18 @@ function editCommunityProfile(){
   const googlePhoto=communityImage.test(user.photoURL||'')?user.photoURL:'';
   const name=current?.name||user.displayName||profile?.name||'';
   form('Leaderboard profile',
-    '<p class="muted">Your display name and photo are visible to signed-in members on the leaderboard.</p>'+
+    '<p class="muted">If you publish this profile, anyone can see your display name and photo on the leaderboard.</p>'+
     '<label>Display name<input name="displayName" required maxlength="60" value="'+escape(name)+'"></label>'+
     '<label>Profile photo<input type="file" name="avatar" accept="image/*"></label>'+
     (googlePhoto?'<label class="toggle"><input type="checkbox" name="useGooglePhoto"> Use my Google photo</label>':'')+
     (current?.avatar?'<label class="toggle"><input type="checkbox" name="clearPhoto"> Remove current photo</label>':''),
-    'Save leaderboard profile',async values=>{
+    'Publish leaderboard profile',async values=>{
       const displayName=values.displayName.trim();
       if(!displayName)throw new Error('Enter a display name.');
       const [upload]=values.avatar?.size?await encodePhotos([values.avatar]):[];
       const avatar=upload||(values.useGooglePhoto?googlePhoto:values.clearPhoto?'':current?.avatar||'');
       if(user?.uid!==uid)return;
-      const next={name:displayName,avatar};
+      const next={name:displayName,avatar,public:true};
       await data.saveLeaderboardProfile(next);
       if(user?.uid!==uid)return;
       publicLeaderboardProfile=next;
@@ -1824,6 +1840,7 @@ data.start((l,r,ready)=>{
     if (request.status==='accepted' && pending.has(request.id)) matchQueue.push(request.id);
   }
   syncCollectedListings(l,r);
+  if(listingsReady&&requestsReady)data.syncCollectedWeights(l,r,user?.uid);
   checkBrowserUpdates(ready);
   refreshPersonalImpact?.();
   if (chatRequestId) {
@@ -1837,6 +1854,7 @@ data.start((l,r,ready)=>{
 },who=>{
   stopRegistrationCamera?.();
   stopPrivateUpdates();
+  if(stopLeaderboard&&dialog.open)dialog.close();
   closeLeaderboard();
   clearNotificationListeners();
   providerReview=null;adminAllowed=false;providerStatusSeen=false;
