@@ -5,7 +5,7 @@ import {mountWelcome} from './welcome.js?v=pickup-impact-1';
 import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
 import {foodNames,impactSource,landfillImpactMg,listedFoodGrams,pickupImpact} from './impact.js?v=pickup-impact-1';
 import {createMap,getCurrentLocation,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=map-locate-1';
-import {createDiscovery} from './discovery.js?v=community-1';
+import {createDiscovery} from './discovery.js?v=listing-cta-1';
 
 const paths={
   bell:'M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Zm-8 12a2 2 0 0 0 4 0',
@@ -548,6 +548,7 @@ function results(){
     output.classList.add('swipe-results');
     discovery.deck(output, items, user, requests, item => position && item.location
       ? distance(position,item.location).toFixed(1)+' km' : '');
+    updateAlertButtons();
     return;
   }
   output.classList.remove('swipe-results');
@@ -920,6 +921,7 @@ function renderNotifications(){
     '<div class="notification-settings"><button type="button" class="secondary" data-action="browser-alerts">Notify me about updates</button>'+
     '<p class="muted">Browser alerts are delivered while Swap Eat is open.</p></div><section id="notificationItems"></section>';
   updateNotifications(pickups);
+  updateAlertButtons();
 }
 function updateNotifications(pickups){
   const target=$('notificationItems');
@@ -941,10 +943,16 @@ function updateNotifications(pickups){
 }
 function updateAlertButtons(){
   const enabled=alertsEnabled(user?.uid);
-  document.querySelectorAll('[data-action="browser-alerts"]').forEach(button=>{
-    button.textContent=enabled?'Turn off browser alerts':'Notify me about updates';
-    button.setAttribute('aria-pressed',String(enabled));
-  });
+  const listingAction=document.querySelector('[data-empty-deck-cta]');
+  if(listingAction){
+    listingAction.textContent=enabled?'I got something':'Notify me about updates';
+    listingAction.dataset.action=enabled?'post':'browser-alerts';
+  }
+  const toggle=document.querySelector('.notification-settings [data-action="browser-alerts"]');
+  if(toggle){
+    toggle.textContent=enabled?'Turn off browser alerts':'Notify me about updates';
+    toggle.setAttribute('aria-pressed',String(enabled));
+  }
 }
 async function toggleAlerts(button){
   button.disabled=true;
@@ -1011,7 +1019,6 @@ function render(){
   else if(view==='notifications') renderNotifications();
   else {myRequests();loadMatchedPhones();}
   openSharedListing();
-  updateAlertButtons();
 }
 function navigate(){
   const route=location.hash.slice(1);
