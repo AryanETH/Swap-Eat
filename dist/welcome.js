@@ -16,6 +16,7 @@ export function mountWelcome(main,registration) {
     '<h1>Good food.<br>Closer to home.</h1><p>Find, share, and pick up surplus food from kitchens in your neighbourhood.</p>'+
     '<div class="welcome-buttons"><button type="button" class="primary" '+(registration?'data-route="profile"':'data-auth="signup"')+'>Create account</button>'+
     '<button type="button" class="secondary" '+(registration?'data-action="switch-login"':'data-auth="signin"')+'>Log in</button></div>'+
+    '<button type="button" class="welcome-leaderboard" data-action="leaderboard">Impact leaderboard</button>'+
     '</section></section>';
   const photo=main.querySelector('.welcome-image');
   const preload=new Image();

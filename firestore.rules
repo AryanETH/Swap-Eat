@@ -93,13 +93,14 @@ service cloud.firestore {
     }
     match /leaderboardProfiles/{uid} {
       function validPublicProfile(d) {
-        return d.keys().hasOnly(['name','avatar']) &&
+        return d.keys().hasOnly(['name','avatar','public']) &&
+          (!('public' in d) || d.public is bool) &&
           d.name is string && d.name.size() > 0 && d.name.size() <= 60 &&
           d.avatar is string && d.avatar.size() <= 120000 &&
           (d.avatar == '' || d.avatar.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$') ||
            d.avatar.matches('^https://lh3[.]googleusercontent[.]com/[^ ]+$'));
       }
-      allow get, list: if signedIn();
+      allow get, list: if signedIn() || resource.data.public == true;
       allow create, update: if signedIn() && request.auth.uid == uid && validPublicProfile(request.resource.data);
       allow delete: if signedIn() && request.auth.uid == uid;
     }
@@ -233,9 +234,22 @@ service cloud.firestore {
         return original.status == 'accepted' && completed.status == 'collected' &&
           original.listing == listingId && original.owner == resource.data.owner;
       }
+      function validPublicWeight(pickup) {
+        let grams = request.resource.data.impactGrams;
+        return pickup.status == 'collected' && pickup.listing == listingId &&
+          pickup.owner == request.auth.uid && pickup.buyer != request.auth.uid &&
+          grams is int && grams >= 1 && grams <= 10000000 && grams == pickup.impactGrams;
+      }
       allow update: if signedIn() && resource.data.owner == request.auth.uid &&
         resource.data.status in ['reserved','expired'] && request.resource.data.status == 'collected' &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && pickupWasCollected();
+        pickupWasCollected() &&
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) ||
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','impactGrams']) &&
+            validPublicWeight(getAfter(requestPath(resource.data.acceptedRequest)).data)));
+      allow update: if signedIn() && resource.data.owner == request.auth.uid &&
+        resource.data.status == 'collected' && !('impactGrams' in resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['impactGrams']) &&
+        validPublicWeight(get(requestPath(resource.data.acceptedRequest)).data);
       allow update: if signedIn() && resource.data.owner == request.auth.uid &&
         (resource.data.status == 'available' || resource.data.status == 'reserved') && (
           (request.resource.data.status == 'removed' &&

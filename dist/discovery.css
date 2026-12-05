@@ -335,10 +335,26 @@
 .request-card-body{min-width:0}
 .request-card .actions{margin-top:12px}
 .request-card .match-phone{font-size:.9rem}
-.request-photos{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px;align-self:start}
-.request-photos>img,.request-photos>.media{width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;border-radius:10px}
+.request-photos{min-width:0;align-self:start}
+.request-photos>.media,.request-photo-track img{display:block;width:100%;height:auto;aspect-ratio:16/10;object-fit:cover}
 .request-photos>.media img{width:100%;height:100%;object-fit:cover}
-.request-photos:has(>img:only-child)>img{aspect-ratio:16/10}
+.request-photo-track{
+  display:flex;overflow-x:auto;scroll-snap-type:x mandatory;
+  scrollbar-width:none;border-radius:12px;background:var(--sage-tint);
+}
+.request-photo-track img{flex:0 0 100%;min-width:0;scroll-snap-align:start}
+.request-photo-controls{display:flex;align-items:center;gap:6px;margin-top:6px}
+.request-photo-controls button{
+  min-width:36px;min-height:34px;border:1px solid var(--sea-glass);
+  border-radius:10px;background:var(--paper);color:var(--ink);font:inherit;font-weight:700;
+}
+.request-photo-controls button:first-child,.request-photo-controls button:nth-child(3){font-size:1.15rem}
+.request-photo-count{min-width:3ch;text-align:center;font-size:.85rem;font-variant-numeric:tabular-nums}
+.request-photo-controls .request-photo-pause{margin-left:auto;padding-inline:8px;font-size:.8rem}
+.welcome-leaderboard{
+  display:block;margin:12px auto 0;padding:6px 12px;border:0;background:none;
+  color:inherit;text-decoration:underline;text-underline-offset:3px;font:inherit;font-size:.85rem;
+}
 @media(max-width:720px){
   .welcome-mode{background:var(--ink)}
   .welcome-shell{position:relative;isolation:isolate;grid-template-columns:1fr;grid-template-rows:minmax(395px,1fr) auto;align-items:stretch;gap:0;padding:0;color:#fff}
@@ -487,3 +503,5 @@ img.image-loading{color:transparent}
 @media(max-width: 360px) {
   .community-ranks .community-avatar { width: 30px; }
 }
+
+.community-ranks{max-height:min(46svh,420px);overflow:auto;border:1px solid var(--sea-glass);border-radius:14px}
