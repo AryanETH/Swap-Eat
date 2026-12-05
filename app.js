@@ -1,7 +1,7 @@
-import * as data from './data.js?v=public-impact-1';
+import * as data from './data.js?v=share-landing-1';
 import {alertsEnabled,changeAlerts,showAlert} from './web-alerts.js?v=community-1';
 import {findAddress,lookupPlaceName} from './address-search.js?v=onboarding-map-1';
-import {mountWelcome} from './welcome.js?v=onboarding-map-1';
+import {mountWelcome} from './welcome.js?v=share-landing-1';
 import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
 import {foodNames,impactSource,landfillImpactMg,listedFoodGrams,pickupImpact,rankPickupImpact} from './impact.js?v=public-impact-1';
 import {createMap,getCurrentLocation,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=onboarding-map-1';
@@ -59,7 +59,7 @@ const modeText={Share:'Free',Swap:'Swap',Deal:'Deal'};
 const dialog=$('dialog');
 const fmt=new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short'});
 const date=(value)=>fmt.format(new Date(value));
-const labels={pending:'Pending',accepted:'Accepted',collected:'Collected',declined:'Declined',cancelled:'Cancelled',available:'Available',reserved:'Already requested',expired:'Expired',removed:'Withdrawn'};
+const labels={pending:'Pending',accepted:'Accepted',collected:'Collected',declined:'Declined',cancelled:'Cancelled',available:'Available',reserved:'Already requested',expired:'Expired',removed:'Delisted'};
 let listings=[], requests=[], user=null, view='', category='All', search='', sort='new', requestTab='sent', toastTimer;
 const indiaCenter = {lat:22.5,lng:79};
 const locationKey = 'swap-eat-saved-locations-v1';
@@ -382,7 +382,7 @@ async function shareListing(item){
 }
 function listingExpiry(item){
   if (item.status==='expired') return '<span class="listing-expiry">'+icon('time')+' Expired</span>';
-  if (item.status==='removed') return '';
+  if (['removed','collected'].includes(item.status)) return '';
   const deadline=Number.isFinite(item.pickupAt)?item.pickupAt:Date.parse(item.pickup);
   if (!Number.isFinite(deadline)) return '';
   return '<span class="listing-expiry" title="Expires '+escape(shortTime(deadline))+'">'+icon('time')+
@@ -769,18 +769,39 @@ function noAccount(){return '<div class="empty"><button class="primary" data-act
 function expiredListing(item) {
   return item?.status==='expired'||(['available','reserved'].includes(item?.status)&&Date.parse(item.pickup)<=Date.now());
 }
+function canRepost(item){
+  return expiredListing(item)||['removed','collected'].includes(item?.status);
+}
+function canDelist(item){
+  return available(item)||(item?.status==='reserved'&&!expiredListing(item)&&Boolean(item.acceptedRequest));
+}
 function myListings(){
-  const own=user?listings.filter(l=>l.owner===user.uid && !['removed','collected'].includes(l.status)).sort((a,b)=>b.createdAt-a.createdAt):[];
-  const rows=own.map(item=>{
+  const own=user?listings.filter(item=>item.owner===user.uid).sort((a,b)=>b.createdAt-a.createdAt):[];
+  const card=item=>{
     const id=escape(item.id);
-    const actions=expiredListing(item)?'<button class="primary" data-repost="'+id+'">Repost</button>':
-      available(item)?'<button class="secondary" data-edit="'+id+'">Edit</button><button class="danger" data-withdraw="'+id+'">Withdraw</button>':'';
-    return '<div class="row"><div><strong>'+escape(item.title)+'</strong><p class="muted">'+escape(item.area)+' · '+
+    const actions=canRepost(item)?'<button class="primary" data-repost="'+id+'">Repost</button>':
+      (available(item)?'<button class="secondary" data-edit="'+id+'">Edit</button>':'')+
+      (canDelist(item)?'<button class="secondary" data-withdraw="'+id+'">Delist</button>':'');
+    return '<div class="row"><div><strong>'+escape(item.title)+'</strong><p class="muted">'+escape(item.area)+' &middot; '+
       (expiredListing(item)?'Expired':labels[item.status])+'</p><div class="listing-status-strip">'+
       cookedTime(item)+listingExpiry(item)+'</div></div><div class="actions"><button class="secondary" data-item="'+id+'">View</button>'+actions+'</div></div>';
-  });
+  };
+  const active=own.filter(item=>!canRepost(item));
+  const past=own.filter(canRepost);
   $('main').innerHTML=rowTitle('My listings','<button class="primary" data-action="post">+ List food</button>')+
-    (!user?noAccount():rows.length?rows.join(''):'<div class="empty">Your published listings will appear here.</div>');
+    (!user?noAccount():!own.length?'<div class="empty">Your published listings will appear here.</div>':
+      active.map(card).join('')+(past.length?'<section class="listing-history"><h2>Past listings</h2>'+past.map(card).join('')+'</section>':''));
+}
+function delistMeal(item){
+  if(!canDelist(item)||item.owner!==user?.uid){toast('This listing is no longer available to delist.');return;}
+  form('Delist meal','<p><strong>'+escape(item.title)+'</strong></p><p class="muted">'+
+    (item.status==='reserved'?'This will remove the meal from the feed and cancel the confirmed pickup.':
+      'This will remove the meal from the feed. You can repost it from Past listings.')+'</p>',
+    'Delist meal',async()=>{
+      await data.withdraw(item);
+      dialog.close();
+      toast('Meal delisted');
+    });
 }
 function pickupDetails(request){
   if(!request.pickupNote)return '';
@@ -1069,7 +1090,7 @@ function render(){
   document.body.classList.toggle('welcome-mode',Boolean(showWelcome));
   if(showWelcome){
     const kind='guest';
-    if(welcomeKind!==kind||!$('main').querySelector('.welcome-shell')){
+    if(welcomeKind!==kind||!$('main').querySelector('.swap-landing')){
       welcomeCleanup?.();
       marketMap?.remove();marketMap=null;radius=null;radiusOutline=null;
       welcomeCleanup=mountWelcome($('main'));
@@ -1078,7 +1099,7 @@ function render(){
     if(location.hash==='#leaderboard')openSharedListing();
     return;
   }
-  if(welcomeCleanup){welcomeCleanup();welcomeCleanup=null;welcomeKind=null;$('main').replaceChildren();}
+  if(welcomeCleanup){welcomeCleanup();welcomeCleanup=null;welcomeKind=null;$('main').replaceChildren();window.scrollTo(0,0);}
   if(!data.isDemo&&user&&(profileLoading||(!listingsReady&&['home','dashboard','saved','listings','requests'].includes(view))||
     (!requestsReady&&['home','requests'].includes(view)))){
     renderLoading();
@@ -1603,7 +1624,7 @@ function askPickupContact(resume){
 function post(source=null,operation='new'){
   const resume=()=>post(source,operation);
   if(!user){account();return;}
-  if(source && (source.owner!==user.uid || (operation==='edit'?!available(source):!expiredListing(source)))) {
+  if(source && (source.owner!==user.uid || (operation==='edit'?!available(source):!canRepost(source)))) {
     toast('This listing can no longer be '+(operation==='edit'?'edited.':'reposted.'));
     return;
   }
@@ -1619,7 +1640,7 @@ function post(source=null,operation='new'){
   '<button type="button" data-camera-capture class="primary" hidden>Take photo</button>'+
   '<button type="button" data-camera-stop class="secondary" hidden>Close camera</button>'+
   '<div class="listing-captures"></div><p class="muted" role="status">'+
-    (editing&&source?.photoCount?'Existing photos are kept unless you take new ones.':'Take up to 3 photos.')+'</p></section>'+
+    (editing&&source?.photoCount?'Existing photos are kept unless you take new ones.':source?'Take a photo of the food for this new listing.':'Take up to 3 photos.')+'</p></section>'+
   '<div class="listing-pickup"><strong>Pickup location</strong><p>'+escape(pickupAddress.label)+'</p>'+
   '<small class="muted">From the address you saved during registration.</small></div></div>'+
   '<div class="listing-fields"><label><span class="field-label">'+icon('food')+' Food name</span><input name="title" required maxlength="70" placeholder="e.g. Vegetable biryani" list="foodSuggestions"></label><datalist id="foodSuggestions">'+foodNames.map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
@@ -1647,7 +1668,7 @@ function post(source=null,operation='new'){
     const price=Number(values.price||0);
     const mode=price>0?'Deal':values.mode;
     if(mode==='Deal'&&price<=0)throw new Error('Enter a price above ₹0 for this deal.');
-    const approvedPhone=source?source.publicPhone:profile.showPublicPhone?profile.phone:null;
+    const approvedPhone=editing?source.publicPhone:profile.showPublicPhone?profile.phone:null;
     const normalizedPhone=(approvedPhone||'').replace(/[ ()-]/g,'');
     const publicPhone=/^\+?[0-9]{7,15}$/.test(normalizedPhone)?normalizedPhone:'';
     const captured=listingCamera?.photos()||[];
@@ -1669,7 +1690,7 @@ function post(source=null,operation='new'){
       if (source[key]!=null) fields[key].value=source[key];
     }
     if (editing) fields.pickup.value=localDateTime(Date.parse(source.pickup));
-    if (Number.isFinite(source.cookedAt) && source.cookedAt>0) fields.cookedAt.value=localDateTime(source.cookedAt);
+    if (editing&&Number.isFinite(source.cookedAt)&&source.cookedAt>0) fields.cookedAt.value=localDateTime(source.cookedAt);
   }
   const syncPrice=()=>{
     const paid=listingForm.elements.mode.value==='Deal';
@@ -1842,7 +1863,7 @@ document.addEventListener('click',async e=>{
     if(d.auth)account(d.auth);
     if(d.accept)accept(requests.find(r=>r.id===d.accept));
     if(d.release){await data.release(requests.find(r=>r.id===d.release));toast('Listing reopened');}
-    if(d.withdraw)form('Withdraw listing','<p class="muted">'+escape(find(d.withdraw)?.title)+'</p>','Withdraw listing',async()=>{await data.withdraw(d.withdraw);dialog.close();toast('Listing withdrawn');});
+    if(d.withdraw)delistMeal(find(d.withdraw));
     if(d.response){
       btn.disabled=true;
       try{await data.respond(requests.find(r=>r.id===d.id),d.response);toast(labels[d.response]);}finally{btn.disabled=false;}

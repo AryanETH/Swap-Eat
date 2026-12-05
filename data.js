@@ -262,10 +262,40 @@ export async function respond(item,status,pickupNote='',ownerPhone=''){
     tx.update(requestRef,update);
   });
 }
-export async function withdraw(id){
-  if(!isDemo) return F.updateDoc(ref('listings',id),{status:'removed'});
-  cache.listings.find(l=>l.id===id).status='removed';
-  demoSave();
+export async function withdraw(item){
+  const uid=currentUser?.uid;
+  const validate=listing=>{
+    if(!uid||listing?.owner!==uid||listing.status!==item.status||
+      !['available','reserved'].includes(listing.status)||Date.parse(listing.pickup)<=Date.now()||
+      listing.acceptedRequest!==item.acceptedRequest)throw new Error('The listing changed. Review it before delisting.');
+  };
+  const validatePickup=pickup=>{
+    if(pickup?.status!=='accepted'||pickup.listing!==item.id||pickup.owner!==uid)
+      throw new Error('The pickup changed. Review the listing before delisting.');
+  };
+  if(isDemo){
+    const listing=cache.listings.find(row=>row.id===item.id);
+    validate(listing);
+    if(listing.status==='reserved'){
+      const pickup=cache.requests.find(row=>row.id===listing.acceptedRequest);
+      validatePickup(pickup);
+      Object.assign(pickup,{status:'declined',pickupNote:''});
+    }
+    listing.status='removed';
+    demoSave();
+    return;
+  }
+  const target=ref('listings',item.id);
+  return F.runTransaction(db,async tx=>{
+    const listing=(await tx.get(target)).data();
+    validate(listing);
+    if(listing.status==='reserved'){
+      const pickupRef=ref('requests',listing.acceptedRequest);
+      validatePickup((await tx.get(pickupRef)).data());
+      tx.update(pickupRef,{status:'declined',pickupNote:''});
+    }
+    tx.update(target,{status:'removed'});
+  });
 }
 
 export async function release(item){
