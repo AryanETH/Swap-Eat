@@ -111,7 +111,7 @@ export function createDiscovery({escape, icon, getPhotos, onChange, available, d
           <span></span><span></span><span class="empty-food-front" aria-hidden="true">${foodOutlines.map(path=>'<svg viewBox="0 0 100 100"><path d="'+path+'"/></svg>').join('')}</span>
         </button>
         <h2>A surplus meal once lived here.</h2>
-        <button class="primary" type="button" data-action="browser-alerts">Notify me about updates</button>
+        <button class="primary" type="button" data-empty-deck-cta data-action="browser-alerts">Notify me about updates</button>
         ${candidates.length ? '<button class="secondary" data-swipe="restart">Review again</button>' : ''}
       </section>`;
       root.onclick = event => {
