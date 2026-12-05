@@ -1,7 +1,7 @@
 import * as data from './data.js?v=share-landing-1';
 import {alertsEnabled,changeAlerts,showAlert} from './web-alerts.js?v=community-1';
 import {findAddress,lookupPlaceName} from './address-search.js?v=onboarding-map-1';
-import {mountWelcome} from './welcome.js?v=share-landing-1';
+import {mountWelcome,mountAccountWelcome,googleAccountButton} from './welcome.js?v=account-welcome-1';
 import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
 import {foodNames,impactSource,landfillImpactMg,listedFoodGrams,pickupImpact,rankPickupImpact} from './impact.js?v=public-impact-1';
 import {createMap,getCurrentLocation,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=onboarding-map-1';
@@ -1089,12 +1089,20 @@ function render(){
   const showWelcome=!data.isDemo&&!user;
   document.body.classList.toggle('welcome-mode',Boolean(showWelcome));
   if(showWelcome){
-    const kind='guest';
-    if(welcomeKind!==kind||!$('main').querySelector('.swap-landing')){
+    const main=$('main');
+    const signup=location.hash==='#create-account';
+    const kind=signup?'signup':'guest';
+    if(welcomeKind!==kind||!main.querySelector(signup?'.account-welcome':'.swap-landing')){
       welcomeCleanup?.();
       marketMap?.remove();marketMap=null;radius=null;radiusOutline=null;
-      welcomeCleanup=mountWelcome($('main'));
+      welcomeCleanup=signup?mountAccountWelcome(main):mountWelcome(main);
       welcomeKind=kind;
+      window.scrollTo(0,0);
+      if(signup){
+        clearTimeout(toastTimer);
+        $('toast').textContent='';
+        $('accountWelcomeTitle').focus({preventScroll:true});
+      }
     }
     if(location.hash==='#leaderboard')openSharedListing();
     return;
@@ -1157,7 +1165,7 @@ function modal(title,html){
   dialog.classList.toggle('impact-dialog',title==='Impact leaderboard');
   picker?.remove();
   picker=null;
-  $('modal').innerHTML='<div class="modal-head"><h2>'+escape(title)+'</h2><button class="close" data-action="close" aria-label="Close">×</button></div>'+html;
+  $('modal').innerHTML='<div class="modal-head"><h2 id="modalTitle">'+escape(title)+'</h2><button class="close" data-action="close" aria-label="Close">×</button></div>'+html;
   if(!dialog.open) dialog.showModal();
 }
 function form(title,fields,submit,fn,extra=''){
@@ -1584,6 +1592,17 @@ function openRegistration(kind,accountForm){
     finally {button.disabled=false;}
   };
 }
+let authPending=false;
+async function authenticateAccount(mode,values={}){
+  if(authPending)throw new Error('An account request is already in progress.');
+  authPending=true;
+  try{
+    await data.authenticate(mode,values.email?.trim(),values.password,values.name?.trim());
+    dialog.close();
+    if(mode!=='reset')go('home');
+    toast(mode==='reset'?'If this email has an account, a reset link will be sent.':'Signed in');
+  }finally{authPending=false;}
+}
 function account(mode='signin'){
   if(user||data.isDemo){
     if(dialog.open)dialog.close();
@@ -1596,11 +1615,10 @@ function account(mode='signin'){
   (reset?'':'<label>Password<input name="password" type="password" autocomplete="'+(sign?'current-password':'new-password')+'" minlength="6" required></label>'),
   reset?'Send reset link':title,async values=>{
     if(mode==='signup'&&!values.name.trim())throw new Error('Enter your name.');
-    await data.authenticate(mode,values.email.trim(),values.password,values.name?.trim());
-    dialog.close();
-    if(!reset)go('home');
-    toast(reset?'If this email has an account, a reset link will be sent.':'Signed in');
-  },'<button type="button" class="secondary" data-auth="'+(sign?'signup':'signin')+'">'+(sign?'Create account':'Back to sign in')+'</button>'+(!reset?'<button type="button" class="secondary" data-action="google">Continue with Google</button>':'')+(sign?'<button type="button" class="secondary" data-auth="reset">Forgot password?</button>':''));
+    await authenticateAccount(mode,values);
+  },(sign?'<button type="button" class="secondary" data-route="create-account">Create account</button>':
+    '<button type="button" class="secondary" data-auth="signin">Back to sign in</button>')+
+    (!reset?googleAccountButton():'')+(sign?'<button type="button" class="secondary" data-auth="reset">Forgot password?</button>':''));
 }
 function setupProvider(resume=post){
   if(data.isDemo){toast('Sign in to set up a provider registration.');return;}
@@ -1829,7 +1847,11 @@ document.addEventListener('click',async e=>{
         choice?.click();
       }else go('profile');
     }
-    if(d.route){if(d.route==='requests' && requests.some(r=>r.owner===user?.uid && r.status==='pending'))requestTab='received';go(d.route);}
+    if(d.route){
+      if(d.route==='requests'&&requests.some(r=>r.owner===user?.uid&&r.status==='pending'))requestTab='received';
+      if(d.route==='create-account'&&dialog.open)dialog.close();
+      go(d.route);
+    }
     if(d.filter){
       if(d.filter==='All'){category='All';offerFilter='';}
       else if(modes.includes(d.filter)) offerFilter=offerFilter===d.filter?'':d.filter;
@@ -1877,13 +1899,11 @@ document.addEventListener('click',async e=>{
     }
     if(d.action==='edit-profile-address')editProfileAddress();
     if(d.action==='google'){
+      const message=btn.closest('form,.account-welcome-panel')?.querySelector('.error');
+      if(message)message.textContent='';
       btn.disabled=true;
-      try{
-        await data.authenticate('google');
-        dialog.close();
-        go('home');
-        toast('Signed in');
-      }catch(err){$('modal').querySelector('.error').textContent=fail(err);}
+      try{await authenticateAccount('google');}
+      catch(err){if(message?.isConnected)message.textContent=fail(err);else toast(fail(err));}
       finally{btn.disabled=false;}
     }
     if(d.action==='close')dialog.close();

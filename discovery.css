@@ -588,10 +588,11 @@ img.image-loading{color:transparent}
 .impact-dialog .impact-summary { margin: 14px 0 8px; border: 1px solid var(--stroke); }
 
 .top-location-divider{color:var(--muted);opacity:.55;flex:none}
+.top #desktop{margin-inline:0 auto}
 @media(max-width:740px){
   .top{gap:8px}
-  .top .top-location-divider{margin-left:auto}
-  .top #account{margin-left:0}
+  .top-location-divider{display:none}
+  .top #account{margin-left:auto}
   .top .location{max-width:min(42vw,215px)}
 }
 @media(min-width:741px) and (max-width:1080px){
@@ -599,6 +600,15 @@ img.image-loading{color:transparent}
   .top .desktop-post{display:none}
   #desktop button{padding-inline:7px}
   .top .location{max-width:20vw}
+}
+@media(min-width:741px) and (max-width:900px){
+  .top{gap:6px;padding-inline:12px}
+  .top .brand{font-size:0}
+  .top .brand .logo{margin-right:0}
+  .top .location{max-width:21vw;padding:8px}
+  #desktop{gap:2px}
+  #desktop button{padding-inline:6px;font-size:.82rem}
+  #desktop button svg{display:none}
 }
 @media(max-width:360px){
   .top #account{font-size:0}

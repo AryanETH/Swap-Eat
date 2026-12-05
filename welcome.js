@@ -7,6 +7,15 @@ const stories=[
 const categories=['Home-cooked meals','Fresh bakes','Vegetables','Snacks','Fruit','Ready-to-share portions'];
 const storyDuration=5000;
 
+const storySlides=()=>stories.map(([, ,alt],index)=>
+  `<div class="landing-scene" data-scene="${index}" ${index?'hidden':''}><div class="landing-scene-photo image-loading" role="img" aria-label="${alt}"></div></div>`).join('');
+const storyDots=()=>stories.map((_,index)=>`<button type="button" data-story="${index}" aria-label="Show photo ${index+1}"></button>`).join('');
+
+export function googleAccountButton(){
+  return '<button type="button" class="secondary google-auth" data-action="google"><img src="./google-g.svg" width="18" height="18" alt="">Continue with Google</button>';
+}
+
+
 export function mountWelcome(main){
   const categoryList=categories.map(category=>`<li>${category}</li>`).join('');
   main.innerHTML=`
@@ -23,7 +32,7 @@ export function mountWelcome(main){
           <h1 id="swap-landing-title">Good food.<br><em>Closer to home.</em></h1>
           <p>Find extra portions from neighbouring homes, cafés and kitchens. Share a meal, make a swap, or pick up a deal.</p>
           <div class="landing-account-buttons">
-            <button type="button" class="primary" data-auth="signup">Create account</button>
+            <button type="button" class="primary" data-route="create-account">Create account</button>
             <button type="button" class="secondary" data-auth="signin">Log in</button>
           </div>
         </div>
@@ -34,9 +43,8 @@ export function mountWelcome(main){
       </section>
       <section class="landing-strip" aria-label="Food you can find">
         <div class="landing-ticker">
-          <div class="landing-ticker-track"><ul>${categoryList}</ul><ul aria-hidden="true">${categoryList}</ul></div>
+          <ul>${categoryList}</ul>
         </div>
-        <button type="button" class="landing-motion-toggle">Pause motion</button>
       </section>
       <section class="landing-guide-section" aria-labelledby="landing-guide-title">
         <div class="landing-guide-head" data-landing-reveal>
@@ -45,15 +53,15 @@ export function mountWelcome(main){
         </div>
         <div class="landing-guide-card" data-landing-reveal>
           <div class="landing-scenes" aria-label="Food sharing photos">
-            ${stories.map(([, ,alt],i)=>`<div class="landing-scene" data-scene="${i}" ${i?'hidden':''}><div class="landing-scene-photo image-loading" role="img" aria-label="${alt}"></div></div>`).join('')}
+            ${storySlides()}
           </div>
           <div class="landing-scene-copy">
-            <div class="landing-scene-description">
+            <div class="landing-scene-description" data-story-copy>
               <h3></h3><p></p>
             </div>
             <div class="landing-scene-controls">
               <button type="button" class="landing-arrow" data-landing-prev aria-label="Previous step">&#8592;</button>
-              <div class="landing-scene-dots">${stories.map((_,i)=>`<button type="button" data-story="${i}" aria-label="Show step ${i+1}"></button>`).join('')}</div>
+              <div class="landing-scene-dots">${storyDots()}</div>
               <button type="button" class="landing-arrow" data-landing-next aria-label="Next step">&#8594;</button>
             </div>
           </div>
@@ -63,7 +71,7 @@ export function mountWelcome(main){
         <div>
           <h2>Have a little extra?</h2>
           <p>List a meal from your household, restaurant, or store and choose where people can pick it up.</p>
-          <button type="button" class="primary" data-auth="signup">Create account</button>
+          <button type="button" class="primary" data-route="create-account">Create account</button>
         </div>
         <img src="./swapeat-bakery-bag.webp" alt="" width="457" height="500" loading="lazy" decoding="async">
       </section>
@@ -74,17 +82,68 @@ export function mountWelcome(main){
     </div>`;
 
   const root=main.firstElementChild;
-  const media=window.matchMedia('(prefers-reduced-motion: reduce)');
-  let index=0,paused=false,inView=false,timer,zoom,transition,swipeStart;
+  const guide=root.querySelector('.landing-guide-card');
+  const deck=mountStoryDeck(guide);
+  const observer=new IntersectionObserver(entries=>{
+    for(const entry of entries){
+      if(entry.target===guide)deck.setVisible(entry.isIntersecting);
+      if(entry.isIntersecting){
+        entry.target.classList.add('is-revealed');
+        if(entry.target!==guide)observer.unobserve(entry.target);
+      }
+    }
+  },{threshold:.18});
+  root.querySelectorAll('[data-landing-reveal]').forEach(section=>observer.observe(section));
+  root.querySelector('[data-welcome-scroll]').onclick=()=>{
+    const title=root.querySelector('#landing-guide-title');
+    title.focus({preventScroll:true});
+    title.scrollIntoView({behavior:deck.reducedMotion.matches?'instant':'smooth',block:'start'});
+  };
+  return ()=>{observer.disconnect();deck.stop();};
+}
+
+export function mountAccountWelcome(main){
+  main.innerHTML=`
+    <section class="account-welcome" aria-labelledby="accountWelcomeTitle">
+      <div class="account-welcome-visual">
+        <div class="landing-scenes" aria-label="Swap Eat food sharing photos">${storySlides()}</div>
+        <div class="account-caption">
+          <div data-story-copy><h3></h3><p></p></div>
+          <div class="landing-scene-controls">
+            <div class="landing-scene-dots">${storyDots()}</div>
+            <button type="button" class="landing-arrow" data-landing-next aria-label="Next photo">&#8594;</button>
+          </div>
+        </div>
+      </div>
+      <div class="account-welcome-panel">
+        <a class="account-home-link" href="#home">Back to Swap Eat</a>
+        <div class="account-welcome-content">
+          <img src="./swap-eat-logo.png" alt="" width="58" height="58">
+          <h1 id="accountWelcomeTitle" tabindex="-1">Welcome to <span>Swap Eat</span></h1>
+          <p>Join Swap Eat to share or pick up surplus meals in your neighbourhood.</p>
+          <div class="account-welcome-actions">
+            <button type="button" class="primary" data-auth="signup">Create account with email</button>
+            ${googleAccountButton()}
+            <button type="button" class="secondary" data-auth="signin">Log in</button>
+          </div>
+          <p class="error" role="alert"></p>
+        </div>
+      </div>
+    </section>`;
+  const deck=mountStoryDeck(main.querySelector('.account-welcome-visual'));
+  deck.setVisible(true);
+  return ()=>deck.stop();
+}
+
+function mountStoryDeck(root){
+  const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
   const scenes=[...root.querySelectorAll('.landing-scene')];
   const photos=scenes.map(scene=>scene.firstElementChild);
   const dots=[...root.querySelectorAll('[data-story]')];
-  const guide=root.querySelector('.landing-guide-card');
   const gallery=root.querySelector('.landing-scenes');
-  const copy=root.querySelector('.landing-scene-description');
-  const heading=copy.querySelector('h3'),description=copy.querySelector('p');
-  const toggle=root.querySelector('.landing-motion-toggle');
-  const motionOff=()=>paused||media.matches;
+  const heading=root.querySelector('[data-story-copy] h3');
+  const description=root.querySelector('[data-story-copy] p');
+  let index=0,inView=false,timer,zoom,transition,swipeStart;
   const loadPhoto=new Image();
   loadPhoto.onload=loadPhoto.onerror=()=>photos.forEach(photo=>photo.classList.remove('image-loading'));
   loadPhoto.src='./welcome-scenes-yellow.webp';
@@ -97,47 +156,29 @@ export function mountWelcome(main){
     scenes.forEach((scene,i)=>{scene.hidden=i!==index;});
     dots.forEach((dot,i)=>dot.setAttribute('aria-pressed',String(i===index)));
     [heading.textContent,description.textContent]=stories[index];
-    if(!motionOff()&&inView){
+    if(!reducedMotion.matches&&inView){
       if(previous!==index)transition=scenes[index].animate(
         [{opacity:0,translate:(direction*8)+'% 0'},{opacity:1,translate:'0 0'}],
         {duration:480,easing:'cubic-bezier(.2,.7,.25,1)'});
       zoom=photos[index].animate([{scale:1},{scale:1.055}],{duration:storyDuration,fill:'forwards'});
     }
   }
-
   function schedule(){
     clearInterval(timer);
-    if(!motionOff()&&inView&&!document.hidden)timer=setInterval(()=>show(index+1),storyDuration);
+    const running=inView&&!reducedMotion.matches&&!document.hidden&&!root.matches(':hover,:focus-within');
+    if(running){
+      zoom?.play();
+      timer=setInterval(()=>show(index+1),storyDuration);
+    }else zoom?.pause();
   }
-  function setMotion(){
-    root.classList.toggle('motion-off',motionOff());
-    toggle.textContent=motionOff()?'Play motion':'Pause motion';
-    toggle.hidden=media.matches;
+  function refresh(){
     show(index);
     schedule();
   }
-  const observer=new IntersectionObserver(entries=>{
-    for(const entry of entries){
-      if(entry.target===guide){
-        inView=entry.isIntersecting;
-        if(inView)show(index);else zoom?.cancel();
-        schedule();
-      }
-      if(entry.isIntersecting&&entry.target.hasAttribute('data-landing-reveal')){
-        entry.target.classList.add('is-revealed');
-        if(entry.target!==guide)observer.unobserve(entry.target);
-      }
-    }
-  },{threshold:.18});
-  root.querySelectorAll('[data-landing-reveal]').forEach(section=>observer.observe(section));
-  root.querySelector('[data-welcome-scroll]').onclick=()=>{
-    const title=root.querySelector('#landing-guide-title');
-    title.focus({preventScroll:true});
-    title.scrollIntoView({behavior:motionOff()?'instant':'smooth',block:'start'});
-  };
   const select=(next,direction)=>{show(next,direction);schedule();};
   dots.forEach((dot,i)=>dot.onclick=()=>select(i,i<index?-1:1));
-  root.querySelector('[data-landing-prev]').onclick=()=>select(index-1,-1);
+  const previous=root.querySelector('[data-landing-prev]');
+  if(previous)previous.onclick=()=>select(index-1,-1);
   root.querySelector('[data-landing-next]').onclick=()=>select(index+1,1);
   gallery.onpointerdown=event=>{swipeStart=[event.clientX,event.clientY];};
   gallery.onpointercancel=()=>{swipeStart=null;};
@@ -147,16 +188,23 @@ export function mountWelcome(main){
     swipeStart=null;
     if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.5)select(index-Math.sign(dx),-Math.sign(dx));
   };
-  toggle.onclick=()=>{paused=!paused;setMotion();};
-  media.addEventListener('change',setMotion);
+  root.addEventListener('pointerenter',schedule);
+  root.addEventListener('pointerleave',schedule);
+  root.addEventListener('focusin',schedule);
+  root.addEventListener('focusout',()=>queueMicrotask(schedule));
+  reducedMotion.addEventListener('change',refresh);
   document.addEventListener('visibilitychange',schedule);
-  setMotion();
-  return ()=>{
-    clearInterval(timer);
-    observer.disconnect();
-    zoom?.cancel();
-    transition?.cancel();
-    media.removeEventListener('change',setMotion);
-    document.removeEventListener('visibilitychange',schedule);
+  refresh();
+  return {
+    reducedMotion,
+    setVisible(visible){inView=visible;refresh();},
+    stop(){
+      inView=false;
+      clearInterval(timer);
+      zoom?.cancel();
+      transition?.cancel();
+      reducedMotion.removeEventListener('change',refresh);
+      document.removeEventListener('visibilitychange',schedule);
+    }
   };
 }
