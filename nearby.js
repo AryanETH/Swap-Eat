@@ -36,12 +36,99 @@ export function getCurrentLocation(){
   });
 }
 
+const mapLibreCdn='https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/';
+const satelliteTiles='https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg';
+const streetAttribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+const satelliteAttribution='<a href="https://cloudless.eox.at/">Sentinel-2 cloudless</a> by EOX IT Services GmbH (modified Copernicus Sentinel data 2016)';
+let labelStyle;
+
+function loadMapScript(src){
+  return new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src=src;
+    script.onload=resolve;
+    script.onerror=()=>{script.remove();reject(new Error('Map resource unavailable.'));};
+    document.head.append(script);
+  });
+}
+
+function loadSatelliteLabels(){
+  if(!labelStyle)labelStyle=(async()=>{
+    if(!window.maplibregl)await loadMapScript(mapLibreCdn+'maplibre-gl.js');
+    if(!L.maplibreGL)await loadMapScript('https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js');
+    if(!document.querySelector('link[data-maplibre]')){
+      const css=document.createElement('link');
+      css.rel='stylesheet';
+      css.href=mapLibreCdn+'maplibre-gl.css';
+      css.dataset.maplibre='';
+      document.head.append(css);
+    }
+    const response=await fetch('https://tiles.openfreemap.org/styles/liberty');
+    if(!response.ok)throw new Error('Map labels unavailable.');
+    const style=await response.json();
+    const layers=style.layers.filter(layer=>layer['source-layer']==='boundary'||layer.type==='symbol');
+    return {...style,layers:layers.map(layer=>{
+      if(layer['source-layer']==='boundary')return {...layer,paint:{...layer.paint,
+        'line-color':layer.id==='boundary_3'?'#ffffff':'#ffe59a','line-opacity':.9}};
+      if(layer.layout?.['text-field'])return {...layer,paint:{...layer.paint,
+        'text-color':'#ffffff','text-halo-color':'#202d28','text-halo-width':1.5}};
+      return layer;
+    })};
+  })().catch(error=>{labelStyle=null;throw error;});
+  return labelStyle;
+}
+
+function addMapMode(map,street){
+  const imagery=L.tileLayer(satelliteTiles,{minZoom:0,maxZoom:22,maxNativeZoom:14,attribution:satelliteAttribution});
+  const fallback=L.tileLayer('https://tiles.maps.eox.at/wmts/1.0.0/overlay_base_3857/default/g/{z}/{y}/{x}.png',{
+    maxZoom:22,maxNativeZoom:14,attribution:streetAttribution
+  });
+  let satellite=false,labels;
+  const mode=L.control({position:'topright'});
+  mode.onAdd=()=>{
+    const container=L.DomUtil.create('div','map-mode-control');
+    L.DomEvent.disableClickPropagation(container);
+    const button=L.DomUtil.create('button','map-mode-button',container);
+    button.type='button';
+    button.textContent='Satellite';
+    button.setAttribute('aria-pressed','false');
+    button.onclick=async()=>{
+      satellite=!satellite;
+      button.textContent=satellite?'Default map':'Satellite';
+      button.setAttribute('aria-pressed',String(satellite));
+      if(!satellite){
+        imagery.remove();
+        fallback.remove();
+        labels?.remove();
+        labels=null;
+        street.addTo(map);
+        return;
+      }
+      street.remove();
+      imagery.addTo(map);
+      fallback.addTo(map);
+      try{
+        const style=await loadSatelliteLabels();
+        if(!satellite||!button.isConnected)return;
+        if(labels)return;
+        labels=L.maplibreGL({style,interactive:false,attribution:'<a href="https://openfreemap.org/">OpenFreeMap</a> · '+streetAttribution}).addTo(map);
+        const vectorMap=labels.getMaplibreMap();
+        vectorMap.once('idle',()=>{if(satellite&&button.isConnected)fallback.remove();});
+      }catch{/* The raster labels remain available on browsers without WebGL. */}
+    };
+    return container;
+  };
+  mode.addTo(map);
+  map.once('unload',()=>{satellite=false;});
+}
+
 export function createMap(element, center, zoom, {onLocate,requestLocation=getCurrentLocation}={}){
   if(!window.L) throw new Error('Map is unavailable. Try reloading.');
   const map=L.map(element,{touchZoom:true,scrollWheelZoom:true,zoomControl:true,maxZoom:22}).setView([center.lat,center.lng],zoom);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
-    maxZoom:22, maxNativeZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  const street=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+    maxZoom:22,maxNativeZoom:19,attribution:streetAttribution
   }).addTo(map);
+  addMapMode(map,street);
   const locator=L.control({position:'bottomright'});
   locator.onAdd=()=>{
     const panel=L.DomUtil.create('div','map-locator');

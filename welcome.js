@@ -5,7 +5,7 @@ const stories=[
   ['Bring neighbours together','Share, swap, and make the most of good food.','Neighbours share dinner around a table with a yellow Swap Eat food box'],
 ];
 const storyDuration=5000;
-export function mountWelcome(main,registration) {
+export function mountWelcome(main) {
   main.innerHTML='<section class="welcome-shell">'+
     '<section class="welcome-story" aria-label="Ways to use Swap Eat"><div class="welcome-photo"><div class="welcome-image image-loading" role="img"></div></div>'+
     '<div class="welcome-story-inner"><h2></h2><p class="welcome-description"></p>'+
@@ -14,8 +14,8 @@ export function mountWelcome(main,registration) {
     '</div><button class="welcome-pause" type="button"></button></div></div></section>'+
     '<section class="welcome-intro"><div class="welcome-brand"><img src="./swap-eat-logo.png" alt="" width="42" height="42"> Swap<span>Eat</span></div>'+
     '<h1>Good food.<br>Closer to home.</h1><p>Find, share, and pick up surplus food from kitchens in your neighbourhood.</p>'+
-    '<div class="welcome-buttons"><button type="button" class="primary" '+(registration?'data-route="profile"':'data-auth="signup"')+'>Create account</button>'+
-    '<button type="button" class="secondary" '+(registration?'data-action="switch-login"':'data-auth="signin"')+'>Log in</button></div>'+
+    '<div class="welcome-buttons"><button type="button" class="primary" data-auth="signup">Create account</button>'+
+    '<button type="button" class="secondary" data-auth="signin">Log in</button></div>'+
     '<button type="button" class="welcome-leaderboard" data-action="leaderboard">Impact leaderboard</button>'+
     '</section></section>';
   const photo=main.querySelector('.welcome-image');

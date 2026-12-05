@@ -1,10 +1,10 @@
 import * as data from './data.js?v=public-impact-1';
 import {alertsEnabled,changeAlerts,showAlert} from './web-alerts.js?v=community-1';
-import {bindAddressSuggestions,lookupPlaceName} from './address-search.js?v=welcome-1';
-import {mountWelcome} from './welcome.js?v=public-impact-1';
+import {findAddress,lookupPlaceName} from './address-search.js?v=onboarding-map-1';
+import {mountWelcome} from './welcome.js?v=onboarding-map-1';
 import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
 import {foodNames,impactSource,landfillImpactMg,listedFoodGrams,pickupImpact,rankPickupImpact} from './impact.js?v=public-impact-1';
-import {createMap,getCurrentLocation,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=map-locate-1';
+import {createMap,getCurrentLocation,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=onboarding-map-1';
 import {mountRequestPhotos} from './request-photos.js?v=public-impact-1';
 import {createDiscovery} from './discovery.js?v=listing-cta-1';
 
@@ -60,10 +60,11 @@ const dialog=$('dialog');
 const fmt=new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short'});
 const date=(value)=>fmt.format(new Date(value));
 const labels={pending:'Pending',accepted:'Accepted',collected:'Collected',declined:'Declined',cancelled:'Cancelled',available:'Available',reserved:'Already requested',expired:'Expired',removed:'Withdrawn'};
-let listings=[], requests=[], user=null, view='', category='All', search='', sort='new', requestTab='sent', toastTimer, afterSignIn=null;
-const worldCenter = {lat:20,lng:0};
+let listings=[], requests=[], user=null, view='', category='All', search='', sort='new', requestTab='sent', toastTimer;
+const indiaCenter = {lat:22.5,lng:79};
 const locationKey = 'swap-eat-saved-locations-v1';
 let profile=null,profileLoading=false,profileResume=null,stopRegistrationCamera=null;
+let initialPinPrompted=false,onboardingAddress=null,providerKind=null;
 let publicLeaderboardProfile=null,stopLeaderboard=null,refreshPersonalImpact=null;
 let alertListingIds=null,alertRequestStates=null,providerStatusSeen=false;
 let authReady=false,listingsReady=false,requestsReady=false,stopPickupScanner=null;
@@ -96,11 +97,27 @@ function saveAddresses(){
 }
 
 const selectedAddress=()=>savedAddresses.find(entry=>entry.id===selectedAddressId);
+const pickupAddress=()=>profile?.address||onboardingAddress;
+const onboardingKey=uid=>'swap-eat-pickup-draft:'+uid;
+function readPickupDraft(uid){
+  try{
+    const address=JSON.parse(localStorage.getItem(onboardingKey(uid)));
+    return validPoint(address?.point)&&address.label?address:null;
+  }catch{return null;}
+}
+function savePickupDraft(address){
+  onboardingAddress=address;
+  try{localStorage.setItem(onboardingKey(user.uid),JSON.stringify(address));}catch{}
+}
+function clearPickupDraft(){
+  onboardingAddress=null;
+  try{localStorage.removeItem(onboardingKey(user.uid));}catch{}
+}
 position=selectedAddress()?.point;
 function locationLabel(){
   const selected=selectedAddress();
   if(selected&&!unnamedLocation(selected.label))return selected.label;
-  const registeredAddress=!selected&&!gpsLocation&&profile?.address;
+  const registeredAddress=!selected&&!gpsLocation&&pickupAddress();
   if(registeredAddress?.label&&!unnamedLocation(registeredAddress.label))return registeredAddress.label;
   return displayPlace || (gpsLocation?'Current location':selected||registeredAddress?'Saved location':'Choose location');
 }
@@ -109,7 +126,7 @@ function unnamedLocation(label){
 }
 function resolveHeaderPlace(){
   const selected=selectedAddress();
-  const address=selected||profile?.address;
+  const address=selected||pickupAddress();
   const point=gpsLocation?position:address&&unnamedLocation(address.label)?address.point:null;
   const key=point?point.lat+','+point.lng:'';
   if(key===placeLookupKey)return;
@@ -186,7 +203,7 @@ async function useCurrentSearchLocation(button){
 function openLocation(){
   modal('Choose location','<div class="location-menu">'+
     '<button class="location-choice" data-action="add-address">'+icon('pin')+
-    '<span><strong>Search address or choose a pin</strong></span></button>'+
+    '<span><strong>Set a location on the map</strong></span></button>'+
     '<button class="location-choice" data-action="current-search-location">'+icon('locate')+
     '<span><strong>Use current location</strong></span></button><div id="searchLocationStatus" role="status"></div>'+
 
@@ -211,53 +228,109 @@ function renamePin(){
     render();
   });
 }
-function addAddress(){
+function openMapLocation({title,address,onSave,confirm='Use map pin'}){
   placeDraft=null;
   addressMarker=null;
-  form('Choose pickup search location','<label>Search address<input name="label" type="text" maxlength="90" required autocomplete="off" placeholder="e.g. New Market, Bhopal"></label>'+
-    '<p class="muted">Pinch with two fingers or use + and − to zoom. Tap to place a pin, then drag it to adjust.</p>'+
-    '<div id="addressMap" class="map picker" aria-label="Choose a saved address on the map"></div>'+coordinatePicker('browse-coordinates')+
-
-    '<p id="addressStatus" role="status" class="muted">No address pin selected.</p>',
-    'Use map pin',async values=>{
-      const label=values.label.trim();
-      if (!label) throw new Error('Enter a name for this location.');
-      if (!placeDraft) throw new Error('Zoom in and tap the map to choose a point.');
-      const entry={id:crypto.randomUUID(),label,point:placeDraft};
-      savedAddresses.push(entry);
-      chooseAddress(entry);
-    },'<button type="button" class="secondary" data-action="choose-location">Back to locations</button>');
-  bindAddressSuggestions($('modal').querySelector('[name="label"]'),point=>{
-    picker?.setView(point,19,{animate:false});
-    setAddressPin(point);
-  });
-  if (!window.L) {
-    $('addressStatus').textContent='The map did not load. You can use an address suggestion or enter coordinates.';
+  form(title,
+    '<div id="addressMap" class="map picker" aria-label="Location map"></div>'+
+    '<div class="pin-picker-fields"><div class="pin-search"><label>Address or place name<input name="label" type="text" maxlength="180" autocomplete="off" placeholder="e.g. New Market, Bhopal" value="'+
+    escape(address?.label||'')+'"></label><button class="secondary" type="button" data-action="find-map-address">Find</button></div>'+
+    '<div class="pin-picker-row"><p id="addressStatus" role="status">Tap the map to place a pin.</p>'+
+    '<button class="secondary" type="button" data-action="map-center-pin">Pin map centre</button></div>'+
+    '<details class="pin-coordinates"><summary>Enter coordinates</summary>'+coordinatePicker('browse-coordinates')+'</details></div>',
+    confirm,async values=>{
+      if(!placeDraft)throw new Error('Pick a location on the map.');
+      const label=values.label.trim()||'Pinned location';
+      await onSave({label,point:placeDraft});
+    });
+  dialog.classList.add('pin-dialog');
+  const start=address?.point||position;
+  if(!window.L){
+    $('addressMap').hidden=true;
+    $('addressStatus').textContent='Map unavailable. Enter coordinates to set your location.';
+    $('modal').querySelector('[data-action="map-center-pin"]').hidden=true;
+    if(address?.point)setAddressPin(address.point);
     return;
   }
-  picker=createMap($('addressMap'),position||worldCenter,position?15:2,{onLocate(point){
+  picker=createMap($('addressMap'),start||indiaCenter,start?16:5,{onLocate(point){
     picker.setView(point,Math.max(picker.getZoom(),17),{animate:false});
     setAddressPin(point);
   }});
   picker.on('click',({latlng})=>{
-    if (picker.getZoom()<12) {
-      picker.setView(latlng,12);
-      $('addressStatus').textContent='Zoomed in. Tap the map to place the pin.';
-      return;
-    }
+    if(picker.getZoom()<13)picker.setView(latlng,14,{animate:false});
     setAddressPin(latlng.wrap());
+  });
+  if(address?.point)setAddressPin(address.point);
+  const map=picker;
+  requestAnimationFrame(()=>{if(picker===map)map.invalidateSize({pan:false});});
+}
+
+async function findMapAddress(button){
+  const input=button.closest('.pin-search').querySelector('input');
+  const status=$('addressStatus');
+  const query=input.value.trim();
+  if(query.length<3){status.textContent='Enter at least three characters to search.';input.focus();return;}
+  const map=picker;
+  button.disabled=true;
+  status.textContent='Searching for the address.';
+  try{
+    const choice=await findAddress(query);
+    if(!button.isConnected||!dialog.open||map!==picker||input.value.trim()!==query)return;
+    if(!choice){status.textContent='Address not found. You can still place a pin on the map.';return;}
+    if(map)map.setView([choice.point.lat,choice.point.lng],16,{animate:false});
+    setAddressPin(choice.point);
+  }catch{
+    if(button.isConnected)status.textContent='Address search unavailable. You can still place a pin on the map.';
+  }finally{button.disabled=false;}
+}
+
+function addAddress(){
+  openMapLocation({title:'Choose search location',onSave:address=>{
+    const entry={id:crypto.randomUUID(),...address};
+    savedAddresses.push(entry);
+    chooseAddress(entry);
+  }});
+}
+
+function selectPickupLocation(onSave,existing=pickupAddress()){
+  openMapLocation({title:'Set your pickup location',address:existing,confirm:'Confirm location',onSave});
+}
+
+function startPickupOnboarding(resume){
+  initialPinPrompted=true;
+  selectPickupLocation(async address=>{
+    if(!user)return;
+    if(profile?.registered&&profile.name&&profile.phone){
+      await data.saveProfile(profile.name,profile.phone,{address});
+      profile={...profile,address};
+      clearPickupDraft();
+    }else savePickupDraft(address);
+    selectedAddressId=null;
+    gpsLocation=false;
+    saveAddresses();
+    dialog.close();
+    changeLocation(address.point);
+    if(resume)resume();
+    else if(!profile?.registered)chooseProviderType();
   });
 }
 
+function chooseProviderType(){
+  modal('How will you share food?',
+    '<div class="provider-choices"><button class="secondary" data-onboarding-provider="household">'+icon('user')+' Household</button>'+
+    '<button class="secondary" data-onboarding-provider="business">'+icon('store')+' Restaurant or store</button>'+
+    '<button class="secondary" data-action="close">Browse food</button></div>');
+}
 function setAddressPin({lat,lng}){
   if (!$('addressStatus') || !validPoint({lat,lng})) return;
   placeDraft={lat,lng};
   if (addressMarker) addressMarker.setLatLng([lat,lng]);
   else if (picker) {
-    addressMarker=L.marker([lat,lng],{draggable:true}).addTo(picker);
+    const icon=L.divIcon({className:'pickup-pin-marker',html:'<span></span>',iconSize:[32,38],iconAnchor:[16,37]});
+    addressMarker=L.marker([lat,lng],{draggable:true,icon,title:'Adjust location pin'}).addTo(picker);
     addressMarker.on('dragend',()=>setAddressPin(addressMarker.getLatLng().wrap()));
   }
-  $('addressStatus').textContent='Address pin: '+lat.toFixed(6)+', '+lng.toFixed(6);
+  $('addressStatus').textContent='Pin set. Drag it to adjust.';
 }
 
 function coordinatePicker(action) {
@@ -992,15 +1065,14 @@ function renderLoading(){
 function render(){
   if(!authReady&&!data.isDemo){renderLoading();return;}
   document.body.classList.remove('booting');
-  const registrationGate=user&&!profileLoading&&!profile?.registered&&view!=='profile'&&view!=='admin';
-  const showWelcome=!data.isDemo&&(!user||registrationGate);
+  const showWelcome=!data.isDemo&&!user;
   document.body.classList.toggle('welcome-mode',Boolean(showWelcome));
   if(showWelcome){
-    const kind=registrationGate?'registration':'guest';
+    const kind='guest';
     if(welcomeKind!==kind||!$('main').querySelector('.welcome-shell')){
       welcomeCleanup?.();
       marketMap?.remove();marketMap=null;radius=null;radiusOutline=null;
-      welcomeCleanup=mountWelcome($('main'),Boolean(registrationGate));
+      welcomeCleanup=mountWelcome($('main'));
       welcomeKind=kind;
     }
     if(location.hash==='#leaderboard')openSharedListing();
@@ -1021,6 +1093,8 @@ function render(){
   else if(view==='notifications') renderNotifications();
   else {myRequests();loadMatchedPhones();}
   openSharedListing();
+  if(user&&!data.isDemo&&view==='home'&&!dialog.open&&!profileLoading&&
+    !initialPinPrompted&&!validPoint(pickupAddress()?.point))startPickupOnboarding();
 }
 function navigate(){
   const route=location.hash.slice(1);
@@ -1056,6 +1130,7 @@ function modal(title,html){
   listingCamera=null;
   listingDetailsId=undefined;
   closeChatSubscription();
+  dialog.classList.remove('pin-dialog');
   dialog.classList.toggle('listing-dialog',['List food','Edit listing','Repost listing'].includes(title));
   dialog.classList.toggle('filter-dialog',title==='Filters and sorting');
   dialog.classList.toggle('impact-dialog',title==='Impact leaderboard');
@@ -1362,7 +1437,7 @@ function renderProfile(){
       profile={...profile,name,phone};
       refreshProfileOverview();
       toast('Profile updated');
-      if (profile?.provider && profileResume) {
+      if (profileResume) {
         const next=profileResume;profileResume=null;next();
       }
     } catch (err) {error.textContent=fail(err);}
@@ -1376,75 +1451,37 @@ function renderProfile(){
       '<button type="button" class="secondary" data-kind="business">'+icon('store')+' Restaurant or store</button></div>'+
       '<div id="registrationFields"></div>')+'</section>');
   const registrationTypes=page.querySelector('.registration-types');
-  if (registrationTypes) registrationTypes.onclick=event=>{
-    const type=event.target.closest('[data-kind]');
-    if (!type) return;
-    page.querySelectorAll('[data-kind]').forEach(button=>button.setAttribute('aria-pressed',String(button===type)));
-    openRegistration(type.dataset.kind,form);
-  };
+  if(registrationTypes){
+    const select=kind=>{
+      page.querySelectorAll('[data-kind]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.kind===kind)));
+      openRegistration(kind,form);
+    };
+    registrationTypes.onclick=event=>{
+      const button=event.target.closest('[data-kind]');
+      if(button)select(button.dataset.kind);
+    };
+    if(providerKind){
+      const kind=providerKind;
+      providerKind=null;
+      select(kind);
+      $('registrationStart').focus();
+    }
+  }
 }
 
-function privateAddressFields(address){
-  return '<label>Full address<input name="fullAddress" required autocomplete="off" maxlength="180" value="'+escape(address?.label||'')+'"></label>'+
-    '<div class="map profile-pin-map" aria-label="Set the address pin"></div>'+
-    '<label>Coordinates<input name="pinCoordinates" placeholder="Latitude, longitude or map link" value="'+
-    (address?.point?[address.point.lat,address.point.lng].join(', '):'')+'"></label>';
-}
-function fullPrivateAddress(form,point){
-  const label=form.elements.fullAddress.value.trim();
-  const coordinateText=form.elements.pinCoordinates.value.trim();
-  const pin=coordinateText?parsePickupCoordinates(coordinateText):point;
-  return label&&validPoint(pin)?{label,point:pin}:null;
-}
-function bindPrivatePin(form,onSelect,existing){
-  const input=form.elements.pinCoordinates,element=form.querySelector('.profile-pin-map');
-  const first=existing?.point||position;
-  const map=window.L?createMap(element,first||worldCenter,first?18:3,{onLocate(point){
-    map.setView(point,Math.max(map.getZoom(),18),{animate:false});
-    set(point);
-  }}):null;
-  element.hidden=!map;
-  let marker;
-  function set(point){
-    if(!validPoint(point))return;
-    point={lat:Number(point.lat.toFixed(6)),lng:Number(point.lng.toFixed(6))};
-    input.value=point.lat.toFixed(6)+', '+point.lng.toFixed(6);
-    if(marker)marker.setLatLng(point);
-    else if(map) {
-      marker=L.marker(point,{draggable:true}).addTo(map);
-      marker.on('dragend',()=>set(marker.getLatLng().wrap()));
-    }
-    onSelect(point);
-  }
-  map?.on('click',event=>{
-    if(map.getZoom()<14){map.setView(event.latlng,16);return;}
-    set(event.latlng.wrap());
-  });
-  input.onchange=()=>{
-    const point=parsePickupCoordinates(input.value);
-    if(point){map?.setView(point,20);set(point);}
-  };
-  const closeSearch=bindAddressSuggestions(form.elements.fullAddress,point=>{
-    map?.setView(point,19,{animate:false});
-    set(point);
-  });
-  if(existing?.point)set(existing.point);
-  return ()=>{closeSearch();map?.remove();};
-}
 function editProfileAddress(){
   if(!user||!profile?.name||!profile?.phone)return toast('Save your legal name and phone number first.');
-  let point;
-  form('Edit address',privateAddressFields(profile.address),'Save address',async()=>{
-    const address=fullPrivateAddress($('modal').querySelector('form'),point);
-    if(!address)throw new Error('Enter the full address and set a map pin or coordinates.');
+  selectPickupLocation(async address=>{
     await data.saveProfile(profile.name,profile.phone,{address});
     profile={...profile,address};
+    clearPickupDraft();
     if(!selectedAddressId)position=address.point;
-    dialog.close();render();toast('Address saved');
+    dialog.close();
+    render();
+    toast('Address saved');
   });
-  const cleanup=bindPrivatePin($('modal').querySelector('form'),value=>{point=value;},profile.address);
-  dialog.addEventListener('close',cleanup,{once:true});
 }
+
 function openRegistration(kind,accountForm){
   stopRegistrationCamera?.();
   const business=kind==='business';
@@ -1452,7 +1489,8 @@ function openRegistration(kind,accountForm){
   box.innerHTML='<form class="stack registration-form '+kind+'"><h3>'+(business?'Restaurant or store':'Household provider')+'</h3>'+
     (business?'<label>Business type<select name="provider">'+options(profile?.registered?[profile.provider]:['Restaurant','Store'],profile?.provider)+'</select></label>':'')+
     '<label>'+(business?'Legal business name':'Legal name')+'<input name="providerName" required maxlength="60" value="'+escape(profile?.providerName||(business?'':accountForm.elements.name.value))+'"></label>'+
-    privateAddressFields(profile?.address)+
+    '<div class="registration-location"><strong>Pickup location</strong><p class="muted" data-registration-address></p>'+
+    '<button type="button" class="secondary" data-registration-pin>'+icon('pin')+' Set location on map</button></div>'+
     (business?
       '<label>Business photo<input name="photo" type="file" accept="image/*" required></label>'+
       '<label>FSSAI licence or registration number<input name="fssai" inputmode="numeric" pattern="[0-9]{14}" maxlength="14" required></label>'+
@@ -1470,9 +1508,16 @@ function openRegistration(kind,accountForm){
     '<p class="error" role="alert"></p><button class="primary" type="submit">Save registration</button></form>';
   const form=box.firstElementChild;
   const error=form.querySelector('.error');
-  let photo,stopCamera=()=>{},chosenPoint;
-  const closeAddressPicker=bindPrivatePin(form,point=>{chosenPoint=point;},profile?.address);
-  const cleanup=()=>{stopCamera();closeAddressPicker();if(stopRegistrationCamera===cleanup)stopRegistrationCamera=null;};
+  let photo,stopCamera=()=>{},address=pickupAddress();
+  const updateAddress=()=>{form.querySelector('[data-registration-address]').textContent=address?.label||'Choose where pickups happen.';};
+  updateAddress();
+  form.querySelector('[data-registration-pin]').onclick=()=>selectPickupLocation(value=>{
+    address=value;
+    savePickupDraft(value);
+    updateAddress();
+    dialog.close();
+  },address);
+  const cleanup=()=>{stopCamera();if(stopRegistrationCamera===cleanup)stopRegistrationCamera=null;};
   stopRegistrationCamera=cleanup;
   if (!business) {
     form.elements.camera.disabled=true;
@@ -1490,8 +1535,7 @@ function openRegistration(kind,accountForm){
     const name=accountForm.elements.name.value.trim(),phone=accountForm.elements.phone.value.trim();
     const providerName=form.elements.providerName.value.trim();
     if (!name || !phone || !providerName) {error.textContent='Enter your legal name and phone number.';return;}
-    const address=fullPrivateAddress(form,chosenPoint);
-    if (!address) {error.textContent='Enter the full address and set a map pin or coordinates.';return;}
+    if(!validPoint(address?.point)){error.textContent='Set your pickup location on the map.';return;}
     if (!business && !photo) {error.textContent='Capture your photo before saving your registration.';return;}
     button.disabled=true;
     try {
@@ -1507,65 +1551,65 @@ function openRegistration(kind,accountForm){
         showPublicPhone:form.elements.showPublicPhone.checked};
       await data.registerProvider(updated,documents);
       profile={...profile,...updated,registered:true};
+      clearPickupDraft();
       if(!selectedAddressId)position=address.point;
       stopRegistrationCamera?.();
       toast('Registration saved');
-      render();
-      if (profileResume) {const next=profileResume;profileResume=null;next();}
+      const next=profileResume;
+      profileResume=null;
+      go('home');
+      if(next)next();
     } catch (err) {error.textContent=fail(err);}
     finally {button.disabled=false;}
   };
 }
-function account(mode='signin', resume){
-  if(user || data.isDemo){
-    if (resume) profileResume=resume;
-    if (dialog.open) dialog.close();
-    go('profile');
+function account(mode='signin'){
+  if(user||data.isDemo){
+    if(dialog.open)dialog.close();
+    go('home');
     return;
   }
-  const reset=mode==='reset', sign=mode==='signin';
+  const reset=mode==='reset',sign=mode==='signin';
   const title=reset?'Reset password':sign?'Sign in':'Create account';
   form(title,(!reset&&!sign?'<label>Name<input name="name" autocomplete="name" maxlength="60" required></label>':'')+'<label>Email<input name="email" type="email" autocomplete="email" required></label>'+
   (reset?'':'<label>Password<input name="password" type="password" autocomplete="'+(sign?'current-password':'new-password')+'" minlength="6" required></label>'),
   reset?'Send reset link':title,async values=>{
     if(mode==='signup'&&!values.name.trim())throw new Error('Enter your name.');
     await data.authenticate(mode,values.email.trim(),values.password,values.name?.trim());
-    if(mode==='signup'){
-      user=data.signedInUser() || user;
-      profileResume=afterSignIn;
-      afterSignIn=null;
-      dialog.close();
-      go('profile');
-      return;
-    }
-    if(!reset && afterSignIn){
-      const next=afterSignIn;
-      afterSignIn=null;
-      user=data.signedInUser() || user;
-      next();
-      return;
-    }
     dialog.close();
+    if(!reset)go('home');
     toast(reset?'If this email has an account, a reset link will be sent.':'Signed in');
   },'<button type="button" class="secondary" data-auth="'+(sign?'signup':'signin')+'">'+(sign?'Create account':'Back to sign in')+'</button>'+(!reset?'<button type="button" class="secondary" data-action="google">Continue with Google</button>':'')+(sign?'<button type="button" class="secondary" data-auth="reset">Forgot password?</button>':''));
 }
 function setupProvider(resume=post){
-  if (data.isDemo) {toast('Sign in to set up a provider registration.');return;}
+  if(data.isDemo){toast('Sign in to set up a provider registration.');return;}
   profileResume=resume;
-  if(dialog.open)dialog.close();
-  go('profile');
-  $('registrationStart')?.focus();
+  if(!validPoint(pickupAddress()?.point)){startPickupOnboarding(chooseProviderType);return;}
+  chooseProviderType();
+}
+function askPickupContact(resume){
+  form('Add pickup contact',
+    '<label>Name<input name="name" autocomplete="name" required maxlength="60" value="'+escape(profile?.name||user.displayName||'')+'"></label>'+
+    '<label>Phone number<input name="phone" type="tel" autocomplete="tel" required maxlength="20"></label>',
+    'Save and continue',async values=>{
+      const name=values.name.trim(),phone=values.phone.trim();
+      if(!name)throw new Error('Enter your name.');
+      await data.saveProfile(name,phone);
+      profile={...profile,name,phone};
+      dialog.close();
+      resume();
+    });
 }
 function post(source=null,operation='new'){
   const resume=()=>post(source,operation);
-  if(!user){afterSignIn=resume;account();return;}
+  if(!user){account();return;}
   if(source && (source.owner!==user.uid || (operation==='edit'?!available(source):!expiredListing(source)))) {
     toast('This listing can no longer be '+(operation==='edit'?'edited.':'reposted.'));
     return;
   }
   if(!data.isDemo && profileLoading){toast('Profile is loading. Try again in a moment.');return;}
   if(!profile?.registered||!profile?.providerName||!profile?.phone){setupProvider(resume);return;}
-  if(!validPoint(profile.address?.point)||!profile.address?.label){toast('Set your pickup address in Profile before listing.');go('profile');return;}
+  if(!validPoint(profile.address?.point)||!profile.address?.label){startPickupOnboarding(resume);return;}
   if(businessProfile()&&providerReview?.status!=='approved'){toast(reviewStatus());go('profile');return;}
   const pickupAddress=profile.address;
   const editing=operation==='edit';
@@ -1685,9 +1729,9 @@ function details(item){
 function requestPickup(item){
   if(!item || !available(item))return toast('This listing is no longer available.');
   if(!nearbyListing(item))return toast('This listing is outside your search radius.');
-  if(!user){afterSignIn=()=>requestPickup(find(item.id));account();return;}
+  if(!user){account();return;}
   if (item.owner===user.uid || requests.some(r=>r.listing===item.id && r.buyer===user.uid)) return toast('You cannot request this listing again.');
-  if (!data.isDemo && !profile?.phone) {account('profile',()=>requestPickup(find(item.id)));return;}
+  if (!data.isDemo && !profile?.phone) {askPickupContact(()=>requestPickup(find(item.id)));return;}
   const swap=item.mode==='Swap';
   const summary = '<div class="basket-summary"><strong>'+escape(item.title)+'</strong><p>'+escape(item.area+' · '+shortTime(item.pickup))+
     '</p><p>'+escape(item.servings+' '+(item.unit||'servings')+' · '+money(item))+'</p>'+
@@ -1703,7 +1747,7 @@ function requestPickup(item){
 }
 function accept(item){
   if(!item)return;
-  if (!data.isDemo && !profile?.phone) {account('profile',()=>accept(requests.find(request=>request.id===item.id)));return;}
+  if (!data.isDemo && !profile?.phone) {askPickupContact(()=>accept(requests.find(request=>request.id===item.id)));return;}
   form('Accept request','<label>Pickup instructions<textarea name="note" rows="3" maxlength="332" required placeholder="Public pickup point and time"></textarea></label>','Accept request',async values=>{
     if(!values.note.trim())throw new Error('Enter pickup instructions.');
     await data.respond(item,'accepted',values.note.trim(),profile?.phone);dialog.close();toast('Request accepted');
@@ -1753,6 +1797,17 @@ document.addEventListener('click',async e=>{
     if(d.action==='add-address') addAddress();
     if(d.action==='rename-pin') renamePin();
     if(d.action==='browse-coordinates') placeExactPin(btn,setAddressPin);
+    if(d.action==='map-center-pin'&&picker)setAddressPin(picker.getCenter().wrap());
+    if(d.action==='find-map-address')await findMapAddress(btn);
+    if(d.onboardingProvider){
+      providerKind=d.onboardingProvider;
+      dialog.close();
+      if(view==='profile'){
+        const choice=$('registrationStart')?.querySelector('[data-kind="'+providerKind+'"]');
+        providerKind=null;
+        choice?.click();
+      }else go('profile');
+    }
     if(d.route){if(d.route==='requests' && requests.some(r=>r.owner===user?.uid && r.status==='pending'))requestTab='received';go(d.route);}
     if(d.filter){
       if(d.filter==='All'){category='All';offerFilter='';}
@@ -1803,28 +1858,17 @@ document.addEventListener('click',async e=>{
     if(d.action==='google'){
       btn.disabled=true;
       try{
-        const result=await data.authenticate('google');
-        user=result.user;
-        const next=afterSignIn;
-        afterSignIn=null;
-        if(next)next();else {dialog.close();go('profile');}
+        await data.authenticate('google');
+        dialog.close();
+        go('home');
         toast('Signed in');
       }catch(err){$('modal').querySelector('.error').textContent=fail(err);}
       finally{btn.disabled=false;}
     }
-    if(d.action==='close'){afterSignIn=null;dialog.close();}
+    if(d.action==='close')dialog.close();
     if(d.action==='logout'){profileResume=null;stopRegistrationCamera?.();await data.logout();dialog.close();toast('Signed out');}
-    if(d.action==='switch-login'){
-      profileResume=null;
-      stopRegistrationCamera?.();
-      await data.logout();
-      user=null;
-      go('home');
-      account('signin');
-    }
   }catch(err){toast(fail(err));}
 });
-dialog.addEventListener('cancel',()=>{afterSignIn=null;});
 dialog.addEventListener('close',()=>{
   if(dialog.open)return;
   closeLeaderboard();
@@ -1883,8 +1927,11 @@ data.start((l,r,ready)=>{
   clearNotificationListeners();
   providerReview=null;adminAllowed=false;providerStatusSeen=false;
   authReady=true;
+  if(user?.uid!==who?.uid){profileResume=null;providerKind=null;}
   user=who;profile=null;publicLeaderboardProfile=null;alertListingIds=alertRequestStates=null;profileLoading=Boolean(who&&!data.isDemo);
-  if(!gpsLocation)position=selectedAddress()?.point;
+  initialPinPrompted=false;
+  onboardingAddress=who?readPickupDraft(who.uid):null;
+  if(!gpsLocation)position=selectedAddress()?.point||onboardingAddress?.point;
   if(who&&!data.isDemo)stopPrivateUpdates=data.watchProviderAccess(who.uid,value=>{
     if(user?.uid!==who.uid)return;
     const updated=providerStatusSeen&&value?.status&&value.status!==providerReview?.status;
