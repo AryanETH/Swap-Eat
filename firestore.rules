@@ -85,11 +85,23 @@ service cloud.firestore {
     }
     match /impactLeaderboard/{uid} {
       allow get: if signedIn();
-      allow list: if signedIn() && request.query.limit <= 50;
+      allow list: if signedIn();
       allow create: if signedIn() && request.auth.uid == uid &&
         validImpact(request.resource.data, uid, {'swaps':0,'foodGrams':0,'co2eMg':0});
       allow update: if signedIn() && request.auth.uid == uid &&
         validImpact(request.resource.data, uid, resource.data);
+    }
+    match /leaderboardProfiles/{uid} {
+      function validPublicProfile(d) {
+        return d.keys().hasOnly(['name','avatar']) &&
+          d.name is string && d.name.size() > 0 && d.name.size() <= 60 &&
+          d.avatar is string && d.avatar.size() <= 120000 &&
+          (d.avatar == '' || d.avatar.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$') ||
+           d.avatar.matches('^https://lh3[.]googleusercontent[.]com/[^ ]+$'));
+      }
+      allow get, list: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == uid && validPublicProfile(request.resource.data);
+      allow delete: if signedIn() && request.auth.uid == uid;
     }
     function active(listing) {
       return listing.status == 'available' &&
