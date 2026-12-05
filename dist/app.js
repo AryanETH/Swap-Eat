@@ -76,7 +76,7 @@ const collectedPickupIds=new Set();
 let radiusMeters=3000, draggingRadius=false, fitRadius=true;
 let providerReview=null, verifiedProviders=new Set(), adminAllowed=false, stopPrivateUpdates=()=>{};
 let position, selectedAddressId=null, gpsLocation=false, gpsAttempt=0;
-let placeDraft, addressMarker;
+let placeDraft;
 const savedAddresses=readAddresses();
 
 function readAddresses(){
@@ -230,38 +230,32 @@ function renamePin(){
 }
 function openMapLocation({title,address,onSave,confirm='Use map pin'}){
   placeDraft=null;
-  addressMarker=null;
   form(title,
-    '<div id="addressMap" class="map picker" aria-label="Location map"></div>'+
+    '<div id="addressMap" class="map picker" aria-label="Location map"><div class="pickup-pin-marker" aria-hidden="true"><span></span></div></div>'+
     '<div class="pin-picker-fields"><div class="pin-search"><label>Address or place name<input name="label" type="text" maxlength="180" autocomplete="off" placeholder="e.g. New Market, Bhopal" value="'+
     escape(address?.label||'')+'"></label><button class="secondary" type="button" data-action="find-map-address">Find</button></div>'+
-    '<div class="pin-picker-row"><p id="addressStatus" role="status">Tap the map to place a pin.</p>'+
-    '<button class="secondary" type="button" data-action="map-center-pin">Pin map centre</button></div>'+
+    '<p class="pin-picker-row" id="addressStatus" role="status">Move the map to line up your location with the pin.</p>'+
     '<details class="pin-coordinates"><summary>Enter coordinates</summary>'+coordinatePicker('browse-coordinates')+'</details></div>',
     confirm,async values=>{
-      if(!placeDraft)throw new Error('Pick a location on the map.');
+      const point=picker?picker.getCenter().wrap():placeDraft;
+      if(!validPoint(point))throw new Error('Pick a location on the map.');
       const label=values.label.trim()||'Pinned location';
-      await onSave({label,point:placeDraft});
+      await onSave({label,point:{lat:point.lat,lng:point.lng}});
     });
   dialog.classList.add('pin-dialog');
   const start=address?.point||position;
   if(!window.L){
     $('addressMap').hidden=true;
     $('addressStatus').textContent='Map unavailable. Enter coordinates to set your location.';
-    $('modal').querySelector('[data-action="map-center-pin"]').hidden=true;
-    if(address?.point)setAddressPin(address.point);
+    placeDraft=address?.point||null;
     return;
   }
   picker=createMap($('addressMap'),start||indiaCenter,start?16:5,{onLocate(point){
     picker.setView(point,Math.max(picker.getZoom(),17),{animate:false});
     setAddressPin(point);
   }});
-  picker.on('click',({latlng})=>{
-    if(picker.getZoom()<13)picker.setView(latlng,14,{animate:false});
-    setAddressPin(latlng.wrap());
-  });
-  if(address?.point)setAddressPin(address.point);
   const map=picker;
+  map.on('moveend',()=>setAddressPin(map.getCenter().wrap()));
   requestAnimationFrame(()=>{if(picker===map)map.invalidateSize({pan:false});});
 }
 
@@ -324,13 +318,7 @@ function chooseProviderType(){
 function setAddressPin({lat,lng}){
   if (!$('addressStatus') || !validPoint({lat,lng})) return;
   placeDraft={lat,lng};
-  if (addressMarker) addressMarker.setLatLng([lat,lng]);
-  else if (picker) {
-    const icon=L.divIcon({className:'pickup-pin-marker',html:'<span></span>',iconSize:[32,38],iconAnchor:[16,37]});
-    addressMarker=L.marker([lat,lng],{draggable:true,icon,title:'Adjust location pin'}).addTo(picker);
-    addressMarker.on('dragend',()=>setAddressPin(addressMarker.getLatLng().wrap()));
-  }
-  $('addressStatus').textContent='Pin set. Drag it to adjust.';
+  $('addressStatus').textContent=picker?'Pin set. Move the map to adjust.':'Pin set from coordinates.';
 }
 
 function coordinatePicker(action) {
@@ -1836,7 +1824,6 @@ document.addEventListener('click',async e=>{
     if(d.action==='add-address') addAddress();
     if(d.action==='rename-pin') renamePin();
     if(d.action==='browse-coordinates') placeExactPin(btn,setAddressPin);
-    if(d.action==='map-center-pin'&&picker)setAddressPin(picker.getCenter().wrap());
     if(d.action==='find-map-address')await findMapAddress(btn);
     if(d.onboardingProvider){
       providerKind=d.onboardingProvider;
