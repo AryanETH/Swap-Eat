@@ -1058,6 +1058,7 @@ function modal(title,html){
   closeChatSubscription();
   dialog.classList.toggle('listing-dialog',['List food','Edit listing','Repost listing'].includes(title));
   dialog.classList.toggle('filter-dialog',title==='Filters and sorting');
+  dialog.classList.toggle('impact-dialog',title==='Impact leaderboard');
   picker?.remove();
   picker=null;
   $('modal').innerHTML='<div class="modal-head"><h2>'+escape(title)+'</h2><button class="close" data-action="close" aria-label="Close">×</button></div>'+html;
@@ -1092,12 +1093,29 @@ function avatarMarkup(name,avatar){
   return '<span class="community-avatar" aria-hidden="true"><span>'+escape(initials)+'</span>'+
     (communityImage.test(avatar||'')?'<img src="'+escape(avatar)+'" alt="" loading="lazy" referrerpolicy="no-referrer">':'')+'</span>';
 }
+function leaderboardPodium(leaders,uid){
+  if(!leaders.length)return '';
+  return '<ol class="impact-podium" role="list" aria-label="Top three">'+
+    [0,1,2].map(index=>{
+      const leader=leaders[index];
+      const own=leader?.id===uid&&Boolean(leader);
+      return '<li class="podium-place'+(own?' podium-you':'')+'" data-slot="'+(index+1)+'" data-rank="'+(leader?.rank||index+1)+'">'+
+        (leader?'<div class="podium-member">'+avatarMarkup(leader.name,leader.avatar)+
+          '<strong>'+escape(leader.name)+(own?' (you)':'')+'</strong>'+
+          '<span>'+escape(co2Weight(leader.co2eMg))+'</span></div>':
+          '<div class="podium-member podium-vacant"><span class="podium-avatar-placeholder">'+icon('leaf')+'</span>'+
+          '<span>Open spot</span></div>')+
+        '<div class="podium-step"><span class="podium-number" aria-label="Rank '+(leader?.rank||index+1)+'">'+
+        (leader?.rank||index+1)+'</span></div></li>';
+    }).join('')+'</ol>';
+}
+
 function leaderboard(){
   const uid=user?.uid;
   modal('Impact leaderboard',
-    '<p class="muted">Top 50 by estimated CO₂e avoided from collected food.</p>'+
-    (uid?'<div id="personalImpact"></div>':'')+
+    '<p class="impact-period">All-time top 50 <span aria-hidden="true">&middot;</span> CO&#8322;e avoided</p>'+
     '<div id="impactResults" aria-live="polite"><p class="muted">Loading leaderboard.</p></div>'+
+    (uid?'<div id="personalImpact"></div>':'')+
     '<details class="impact-method"><summary>How we estimate CO₂e</summary>'+
     '<p>We multiply the food weight by a U.S. EPA WARM v16 net landfill factor. We use verified pickup weights where available and estimate portions for supported food names.</p>'+
     '<ul><li>Meals (mixed food) &middot; 0.551 kg CO₂e per kg</li><li>Bakery (bread proxy) &middot; 1.091 kg CO₂e per kg</li>'+
@@ -1106,7 +1124,7 @@ function leaderboard(){
     '<a href="'+impactSource+'" target="_blank" rel="noopener noreferrer">EPA WARM, Exhibit 1-10</a></details>'+
     (uid?'<button type="button" class="secondary impact-back" data-action="profile">Back to profile</button>':''));
   const result=$('impactResults'),personal=$('personalImpact');
-  let people;
+  let people,shownMarkup;
   refreshPersonalImpact=()=>{
     if(personal){
       const impact=pickupImpact(listings,requests,uid);
@@ -1115,19 +1133,24 @@ function leaderboard(){
         ' &middot; '+foodWeight(impact.foodGrams)+' rescued</small></div>';
     }
     if(!people||!listingsReady)return;
-    const leaders=rankPickupImpact(listings,people);
     let rank=0;
-    const rows=leaders.map((entry,index)=>{
-      if(!index||entry.co2eMg!==leaders[index-1].co2eMg)rank=index+1;
+    const entries=rankPickupImpact(listings,people);
+    const ranked=entries.map((entry,index)=>{
+      if(!index||entry.co2eMg!==entries[index-1].co2eMg)rank=index+1;
+      return {...entry,rank};
+    });
+    const podium=ranked.slice(0,3).filter(entry=>entry.co2eMg>0);
+    const rows=ranked.slice(podium.length).map(entry=>{
       const own=entry.id===uid;
-      return '<li class="impact-rank'+(own?' impact-you':'')+'"><span class="impact-position">'+rank+'</span>'+
+      return '<li class="impact-rank'+(own?' impact-you':'')+'"><span class="impact-position">'+entry.rank+'</span>'+
         avatarMarkup(entry.name,entry.avatar)+'<div><strong>'+escape(entry.name)+(own?' (you)':'')+'</strong>'+
         '<small>'+entry.pickups+' '+(entry.pickups===1?'pickup':'pickups')+'</small></div>'+
         '<strong>'+escape(co2Weight(entry.co2eMg))+'</strong></li>';
     }).join('');
-    const markup=rows?'<ol class="impact-ranks community-ranks" aria-label="Leaderboard rankings">'+rows+'</ol>':
-      '<p class="muted">Community members and collected meals will appear here.</p>';
-    if(result.innerHTML!==markup)result.innerHTML=markup;
+    const markup=entries.length?leaderboardPodium(podium,uid)+
+      (rows?'<ol class="impact-ranks community-ranks" role="list" aria-label="Leaderboard rankings">'+rows+'</ol>':''):
+      '<p class="empty">Community members and collected meals will appear here.</p>';
+    if(shownMarkup!==markup)result.innerHTML=shownMarkup=markup;
   };
   refreshPersonalImpact();
   stopLeaderboard=data.watchLeaderboardProfiles(profiles=>{
@@ -1136,6 +1159,7 @@ function leaderboard(){
     refreshPersonalImpact();
   },()=>{
     people=null;
+    shownMarkup=null;
     if(result.isConnected)result.innerHTML='<p role="status">Leaderboard unavailable. <button type="button" class="secondary" data-action="leaderboard">Try again</button></p>';
   });
 }
