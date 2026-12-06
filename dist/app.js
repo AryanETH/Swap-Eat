@@ -449,8 +449,12 @@ function loadListingPhotos(item){
   }
   return listingPhotoRequests.get(key);
 }
+function listingStockPhoto(item,width){
+  return /^[\d-]+[a-f\d-]*$/i.test(item.photo||'')
+    ? 'https://images.unsplash.com/photo-'+item.photo+'?auto=format&fit=crop&w='+width+'&q=82' : '';
+}
 function media(item,extra=''){
-  const photo=/^[\d-]+[a-f\d-]*$/i.test(item.photo||'')?'https://images.unsplash.com/photo-'+item.photo+'?auto=format&fit=crop&w=720&q=82':'';
+  const photo=listingStockPhoto(item,720);
   const pending=!extra && (photo || item.photoCount);
   return '<div class="media '+extra+(pending?' thumbnail-loading':'')+'">'+icon('food')+(photo?'<img alt="" loading="lazy" src="'+photo+'">':'')+'<span class="badge">'+escape(item.category)+'</span></div>';
 }
@@ -494,8 +498,7 @@ function dashboard(){
   '<input id="radiusSlider" type="range" min="100" max="3000" step="100" value="'+radiusMeters+'">'+
   '<output for="radiusSlider" id="radiusValue">'+radiusText()+'</output>'+
   '<button type="button" class="chip radius-toggle" data-action="map" id="mapToggle" aria-controls="liveMap"></button></section>'+
-  '<p id="mapLegend" class="map-legend"><span aria-hidden="true"></span> Grey pins are view-only. Pickups are limited to 3 km from your selected location. The circle filters the list below.</p>'+
-  '<div id="liveMap" class="map" aria-label="Live food pickup map" aria-describedby="mapLegend"></div>'+dashboardCategoryPicker():'')+
+  '<div id="liveMap" class="map" aria-label="Live food pickup map"></div>'+dashboardCategoryPicker():'')+
   '<div id="results"></div></section>';
   $('search').value=search;
   $('search').oninput=e=>{search=e.target.value;results();};
@@ -583,7 +586,6 @@ function results(){
   const mapEl=$('liveMap');
   if(mapEl){
     mapEl.hidden=!showMap;
-    $('mapLegend').hidden=!showMap;
     $('radiusTools').hidden=false;
     $('radiusSlider').disabled=!position;
     $('radiusValue').value=radiusText();
@@ -704,11 +706,36 @@ function updateRadiusStroke(){
   radiusOutline?.setStyle(style);
   radius?.setStyle(style);
 }
+function observeMapPhotos(element,map){
+  const items=new WeakMap();
+  const observer=new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries){
+      if(!isIntersecting)continue;
+      observer.unobserve(target);
+      const item=items.get(target);
+      if(item&&target.isConnected)showMapPhoto(item,target);
+    }
+  },{root:element});
+  map.once('unload',()=>observer.disconnect());
+  return {
+    observe(target,item){items.set(target,item);observer.observe(target);},
+    reset(){observer.disconnect();}
+  };
+}
+async function showMapPhoto(item,target){
+  const [photo]=await loadListingPhotos(item);
+  const source=listingPhotoPattern.test(photo||'')?photo:listingStockPhoto(item,128);
+  if(!target.isConnected||!source)return;
+  const image=new Image();
+  image.alt='';
+  image.onload=()=>{if(target.isConnected)target.replaceChildren(image);};
+  image.src=source;
+}
 function renderMap(items,element){
   if(!marketMap){
     marketMap=createMap(element,position||indiaCenter,position?13:5,{onLocate:useSearchPoint,requestLocation:requestSearchLocation});
     mapPins=L.layerGroup().addTo(marketMap);
-    mapPins.distantRenderer=L.canvas({padding:.5});
+    mapPins.photos=observeMapPhotos(element,marketMap);
   }
   marketMap.invalidateSize();
   if(!position){
@@ -736,30 +763,22 @@ function renderMap(items,element){
   const signature=JSON.stringify([position,items.map(item=>[item.id,item.status,item.location.lat,item.location.lng,item.updatedAt])]);
   if(mapPins.signature===signature)return;
   mapPins.signature=signature;
+  mapPins.photos.reset();
   mapPins.clearLayers();
   for(const item of items){
-    if(!withinPickupLimit(item)){
-      L.circleMarker(item.location,{radius:5,renderer:mapPins.distantRenderer,color:'#fff',weight:1.5,
-        fillColor:'#546260',fillOpacity:.9,interactive:false}).addTo(mapPins);
-      continue;
+    const inRange=withinPickupLimit(item);
+    const className='food-map-marker'+(inRange?'':' food-map-marker-distant');
+    const marker=L.marker(item.location,{interactive:inRange,keyboard:inRange,zIndexOffset:inRange?1000:0,
+      title:inRange?item.title:'',alt:item.title,
+      icon:L.divIcon({className,html:'<span aria-hidden="true">🍽</span>',iconSize:[52,52],iconAnchor:[26,26]})});
+    if(inRange){
+      const title=escape(item.title);
+      const provider=escape(item.providerName||item.provider);
+      marker.bindTooltip(title+' · '+provider)
+        .bindPopup('<strong>'+title+'</strong><br>'+provider+' · '+money(item)+'<br><button class="map-listing" data-item="'+escape(item.id)+'">View food</button> '+mapDirections(item));
     }
-    const title=escape(item.title);
-    const provider=escape(item.providerName||item.provider);
-    const marker=L.marker([item.location.lat,item.location.lng],{title:item.title,alt:item.title,
-      icon:L.divIcon({className:'food-map-marker',html:'<span>🍽</span>',iconSize:[52,52],iconAnchor:[26,26]})})
-      .bindTooltip(title+' · '+provider)
-      .bindPopup('<strong>'+title+'</strong><br>'+provider+' · '+money(item)+'<br><button class="map-listing" data-item="'+escape(item.id)+'">View food</button> '+mapDirections(item))
-      .addTo(mapPins);
-    data.getPhotos(item).then(photos=>{
-      const photo=photos[0];
-      if(photo && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photo)){
-        const image=new Image();
-        image.alt='';
-        image.src=photo;
-        const container=marker.getElement();
-        if(container)container.replaceChildren(image);
-      }
-    }).catch(()=>{});
+    marker.addTo(mapPins);
+    mapPins.photos.observe(marker.getElement(),item);
   }
 }
 function shortTime(value){
