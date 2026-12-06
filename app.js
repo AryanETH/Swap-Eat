@@ -735,16 +735,7 @@ async function showMapPhoto(item,target){
   if(!target.isConnected||!source)return;
   const image=new Image();
   image.alt='';
-  image.onload=()=>{
-    if(!target.isConnected)return;
-    const {naturalWidth,naturalHeight}=image;
-    const diagonal=Math.hypot(naturalWidth,naturalHeight);
-    if(!diagonal)return;
-    // Fit the photo's diagonal inside the circle so all four corners stay visible.
-    image.style.width=(100*naturalWidth/diagonal)+'%';
-    image.style.height=(100*naturalHeight/diagonal)+'%';
-    target.replaceChildren(image);
-  };
+  image.onload=()=>{if(target.isConnected)target.replaceChildren(image);};
   image.src=source;
 }
 function updateMapExpiryRings(now){
