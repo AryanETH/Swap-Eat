@@ -130,13 +130,14 @@ export function mountAccountWelcome(main){
         </div>
       </div>
     </section>`;
-  const deck=mountStoryDeck(main.querySelector('.account-welcome-visual'));
+  const deck=mountStoryDeck(main.querySelector('.account-welcome-visual'),true);
   deck.setVisible(true);
   return ()=>deck.stop();
 }
 
-function mountStoryDeck(root){
+function mountStoryDeck(root,account=false){
   const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+  const phone=account?matchMedia('(max-width: 680px)'):null;
   const scenes=[...root.querySelectorAll('.landing-scene')];
   const photos=scenes.map(scene=>scene.firstElementChild);
   const dots=[...root.querySelectorAll('[data-story]')];
@@ -144,7 +145,7 @@ function mountStoryDeck(root){
   const heading=root.querySelector('[data-story-copy] h3');
   const description=root.querySelector('[data-story-copy] p');
   const canHover=matchMedia('(hover: hover)');
-  let index=0,inView=false,timer,zoom,transition,swipeStart;
+  let index=0,inView=false,timer,zoom,outgoingZoom,transition,swipeStart;
   const loadPhoto=new Image();
   loadPhoto.onload=loadPhoto.onerror=()=>photos.forEach(photo=>photo.classList.remove('image-loading'));
   loadPhoto.src='./welcome-scenes-yellow.webp';
@@ -152,16 +153,31 @@ function mountStoryDeck(root){
   function show(next,direction=1){
     const previous=index;
     index=(next+stories.length)%stories.length;
-    zoom?.cancel();
+    const moving=!reducedMotion.matches&&inView;
+    const crossfade=phone?.matches&&moving&&previous!==index;
+    outgoingZoom?.cancel();
+    outgoingZoom=crossfade?zoom:null;
+    if(crossfade)outgoingZoom?.pause();else zoom?.cancel();
     transition?.cancel();
-    scenes.forEach((scene,i)=>{scene.hidden=i!==index;});
+    scenes.forEach((scene,i)=>{
+      scene.hidden=i!==index&&!(crossfade&&i===previous);
+      scene.style.zIndex=crossfade&&i===index?'1':'';
+    });
     dots.forEach((dot,i)=>dot.setAttribute('aria-pressed',String(i===index)));
     [heading.textContent,description.textContent]=stories[index];
-    if(!reducedMotion.matches&&inView){
-      if(previous!==index)transition=scenes[index].animate(
+    if(moving){
+      if(crossfade){
+        transition=scenes[index].animate([{opacity:0},{opacity:1}],{duration:650,easing:'ease-in-out'});
+        transition.onfinish=()=>{
+          scenes[previous].hidden=true;
+          scenes[index].style.zIndex='';
+          outgoingZoom?.cancel();
+          outgoingZoom=null;
+        };
+      }else if(previous!==index)transition=scenes[index].animate(
         [{opacity:0,translate:(direction*8)+'% 0'},{opacity:1,translate:'0 0'}],
         {duration:480,easing:'cubic-bezier(.2,.7,.25,1)'});
-      zoom=photos[index].animate([{scale:1},{scale:1.055}],{duration:storyDuration,fill:'forwards'});
+      zoom=photos[index].animate([{scale:1},{scale:phone?.matches?1.04:1.055}],{duration:storyDuration,fill:'forwards'});
     }
   }
   function schedule(){
@@ -195,6 +211,7 @@ function mountStoryDeck(root){
   root.addEventListener('focusin',schedule);
   root.addEventListener('focusout',()=>queueMicrotask(schedule));
   reducedMotion.addEventListener('change',refresh);
+  phone?.addEventListener('change',refresh);
   document.addEventListener('visibilitychange',schedule);
   refresh();
   return {
@@ -204,8 +221,10 @@ function mountStoryDeck(root){
       inView=false;
       clearInterval(timer);
       zoom?.cancel();
+      outgoingZoom?.cancel();
       transition?.cancel();
       reducedMotion.removeEventListener('change',refresh);
+      phone?.removeEventListener('change',refresh);
       document.removeEventListener('visibilitychange',schedule);
     }
   };
