@@ -1,7 +1,7 @@
 import * as data from './data.js?v=share-landing-1';
 import {alertsEnabled,changeAlerts,showAlert} from './web-alerts.js?v=community-1';
 import {findAddress,lookupPlaceName} from './address-search.js?v=onboarding-map-1';
-import {mountWelcome,mountAccountWelcome,googleAccountButton} from './welcome.js?v=account-welcome-1';
+import {mountWelcome,mountAccountWelcome,googleAccountButton} from './welcome.js?v=mobile-welcome-1';
 import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
 import {foodNames,impactSource,landfillImpactMg,listedFoodGrams,pickupImpact,rankPickupImpact} from './impact.js?v=public-impact-1';
 import {createMap,getCurrentLocation,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=onboarding-map-1';
@@ -144,6 +144,7 @@ const browseView=()=>view==='home'||view==='dashboard';
 const verifiedBadge=item=>item && ['Restaurant','Store'].includes(item.provider) && verifiedProviders.has(item.owner)
   ? '<span class="verified-provider" title="Documents reviewed by Swap Eat" aria-label="Verified provider">✓</span>' : '';
 const nearbyListing=item=>inPickupRange(position,item?.location,radiusMeters/1000);
+const withinPickupLimit=item=>inPickupRange(position,item?.location);
 
 function updateLocationHeader(){
   const button=$('location');
@@ -493,7 +494,8 @@ function dashboard(){
   '<input id="radiusSlider" type="range" min="100" max="3000" step="100" value="'+radiusMeters+'">'+
   '<output for="radiusSlider" id="radiusValue">'+radiusText()+'</output>'+
   '<button type="button" class="chip radius-toggle" data-action="map" id="mapToggle" aria-controls="liveMap"></button></section>'+
-  '<div id="liveMap" class="map" aria-label="Live food pickup map"></div>'+dashboardCategoryPicker():'')+
+  '<p id="mapLegend" class="map-legend"><span aria-hidden="true"></span> Grey pins are view-only. Pickups are limited to 3 km from your selected location. The circle filters the list below.</p>'+
+  '<div id="liveMap" class="map" aria-label="Live food pickup map" aria-describedby="mapLegend"></div>'+dashboardCategoryPicker():'')+
   '<div id="results"></div></section>';
   $('search').value=search;
   $('search').oninput=e=>{search=e.target.value;results();};
@@ -515,9 +517,12 @@ function dashboard(){
   }
   results();
 }
+function activeMapMeal(item){
+  return Date.parse(item.pickup)>Date.now() && ['available','reserved'].includes(item.status) && validPoint(item.location);
+}
 function listMatches(filters){
   const term=search.trim().toLowerCase();
-  return listings.filter(item=>Date.parse(item.pickup)>Date.now() && ['available','reserved'].includes(item.status)
+  return listings.filter(item=>activeMapMeal(item)
     && nearbyListing(item)
     && (filters.category==='All'||filters.category===item.category)
     && (!filters.offer||filters.offer===item.mode)
@@ -577,13 +582,14 @@ function results(){
   items.sort(comparisons[sort]);
   const mapEl=$('liveMap');
   if(mapEl){
-    mapEl.hidden=!showMap || !position;
-    $('radiusTools').hidden=!position;
+    mapEl.hidden=!showMap;
+    $('mapLegend').hidden=!showMap;
+    $('radiusTools').hidden=false;
+    $('radiusSlider').disabled=!position;
     $('radiusValue').value=radiusText();
-    $('mapToggle').disabled=!position;
     $('mapToggle').textContent=showMap?'Hide map':'Show map';
     $('mapToggle').setAttribute('aria-pressed',String(showMap));
-    if(showMap && position && window.L) renderMap(items,mapEl);
+    if(showMap && window.L) renderMap(listings.filter(activeMapMeal),mapEl);
   }
   $('marketLocation').textContent=position?'Within '+radiusText()+' · '+locationLabel():'Set pickup search location';
   $('market').querySelectorAll('[data-filter]').forEach(button=>{
@@ -700,11 +706,15 @@ function updateRadiusStroke(){
 }
 function renderMap(items,element){
   if(!marketMap){
-    marketMap=createMap(element,position,13,{onLocate:useSearchPoint,requestLocation:requestSearchLocation});
+    marketMap=createMap(element,position||indiaCenter,position?13:5,{onLocate:useSearchPoint,requestLocation:requestSearchLocation});
     mapPins=L.layerGroup().addTo(marketMap);
+    mapPins.distantRenderer=L.canvas({padding:.5});
   }
   marketMap.invalidateSize();
-  if(!radius){
+  if(!position){
+    radiusOutline?.remove();radius?.remove();userMarker?.remove();
+    radius=null;radiusOutline=null;userMarker=null;
+  }else if(!radius){
     radiusOutline=L.circle(position,{radius:radiusMeters,color:'#fff',weight:8,opacity:1,
       fill:false,interactive:false,className:'radius-outline'}).addTo(marketMap);
     radius=L.circle(position,{radius:radiusMeters,color:'#0c6240',weight:4,opacity:1,fillOpacity:.12,
@@ -716,19 +726,23 @@ function renderMap(items,element){
     radius.setLatLng(position);
     userMarker.setLatLng(position);
   }
-  radiusOutline.setRadius(radiusMeters);
-  radius.setRadius(radiusMeters);
+  radiusOutline?.setRadius(radiusMeters);
+  radius?.setRadius(radiusMeters);
   updateRadiusStroke();
-  if (draggingRadius || fitRadius) {
+  if (radius && (draggingRadius || fitRadius)) {
     marketMap.fitBounds(radius.getBounds(),{padding:[30,30],maxZoom:19,animate:false});
     fitRadius=false;
   }
-  if(marketMap.getPopup && marketMap.getPopup())return;
-  const signature=items.filter(i=>i.location).map(i=>i.id+':'+i.status+':'+(i.updatedAt||0)).join(',');
+  const signature=JSON.stringify([position,items.map(item=>[item.id,item.status,item.location.lat,item.location.lng,item.updatedAt])]);
   if(mapPins.signature===signature)return;
   mapPins.signature=signature;
   mapPins.clearLayers();
-  for(const item of items.filter(i=>i.location)){
+  for(const item of items){
+    if(!withinPickupLimit(item)){
+      L.circleMarker(item.location,{radius:5,renderer:mapPins.distantRenderer,color:'#fff',weight:1.5,
+        fillColor:'#546260',fillOpacity:.9,interactive:false}).addTo(mapPins);
+      continue;
+    }
     const title=escape(item.title);
     const provider=escape(item.providerName||item.provider);
     const marker=L.marker([item.location.lat,item.location.lng],{title:item.title,alt:item.title,
@@ -1719,11 +1733,15 @@ function post(source=null,operation='new'){
 }
 function details(item){
   if(!item||item.status==='collected')return;
+  const own=item.owner===user?.uid;
+  const inRange=withinPickupLimit(item);
+  const outsideMessage=position?'Outside your 3 km pickup range':'Choose a location to check pickup range';
   const requested=requests.some(r=>r.listing===item.id && r.buyer===user?.uid);
-  const call=available(item)&&nearbyListing(item)&&item.owner!==user?.uid
+  const call=available(item)&&inRange&&!own
     ? requested?'<span class="badge">Request sent</span>':'<button class="primary" data-request="'+escape(item.id)+'">'+(item.mode==='Swap'?'Offer a swap':'Request food')+'</button>'
-    : '<span class="badge">'+(available(item)&&item.owner===user?.uid?'Your listing':available(item)?'Outside your search radius':'Unavailable')+'</span>';
-  modal(item.title,media(item,'modal-photo')+'<div id="listingPhotos" class="photo-gallery"></div><div class="stack"><div class="line">'+icon('pin')+escape(item.area)+' · '+escape(item.providerName||item.provider)+verifiedBadge(item)+(item.providerName?' · '+escape(item.provider):'')+'</div><div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+cookedTime(item)+'</div><div class="line">'+icon('food')+item.servings+' '+escape(item.unit||'servings')+' · '+money(item)+'</div><div class="actions">'+call+mapDirections(item,'secondary')+publicContact(item,'secondary')+shareListingButton(item)+'</div></div>');
+    : '<span class="badge">'+(available(item)&&own?'Your listing':available(item)?outsideMessage:'Unavailable')+'</span>';
+  modal(item.title,media(item,'modal-photo')+'<div id="listingPhotos" class="photo-gallery"></div><div class="stack"><div class="line">'+icon('pin')+escape(item.area)+' · '+escape(item.providerName||item.provider)+verifiedBadge(item)+(item.providerName?' · '+escape(item.provider):'')+'</div><div class="listing-status-strip">'+dietBadge(item.diet)+listingExpiry(item)+cookedTime(item)+'</div><div class="line">'+icon('food')+item.servings+' '+escape(item.unit||'servings')+' · '+money(item)+'</div><div class="actions">'+call+
+    (inRange||own?mapDirections(item,'secondary')+publicContact(item,'secondary')+shareListingButton(item):'')+'</div></div>');
   const gallery=$('listingPhotos');
   listingDetailsId=item.id;
   const cover=gallery.previousElementSibling;
@@ -1755,7 +1773,7 @@ function details(item){
 }
 function requestPickup(item){
   if(!item || !available(item))return toast('This listing is no longer available.');
-  if(!nearbyListing(item))return toast('This listing is outside your search radius.');
+  if(!withinPickupLimit(item))return toast('Pickups are limited to 3 km from your selected location.');
   if(!user){account();return;}
   if (item.owner===user.uid || requests.some(r=>r.listing===item.id && r.buyer===user.uid)) return toast('You cannot request this listing again.');
   if (!data.isDemo && !profile?.phone) {askPickupContact(()=>requestPickup(find(item.id)));return;}
@@ -1766,7 +1784,7 @@ function requestPickup(item){
   form(swap?'Offer a swap':'Request food',summary+'<label>'+ (swap?'What can you offer?':'Pickup note (optional)')+'<textarea name="message" rows="3" maxlength="350" '+(swap?'required':'')+'></textarea></label>','Send request',async values=>{
     const note=values.message.trim();
     if(swap&&!note)throw new Error('Enter what you can offer in return.');
-    if(!nearbyListing(find(item.id))) throw new Error('This listing is outside your search radius.');
+    if(!withinPickupLimit(find(item.id))) throw new Error('Pickups are limited to 3 km from your selected location.');
     await data.request(item,note,profile?.phone);
     discovery.clearRequested(item.id);
     dialog.close();requestTab='sent';go('requests');toast('Request sent');
