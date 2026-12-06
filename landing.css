@@ -237,15 +237,35 @@
 .account-welcome-actions button{width:100%;min-height:45px;border-radius:999px}
 .account-welcome-actions .primary{background:#315847}
 @media(max-width:680px){
-  .account-welcome{grid-template-columns:1fr;align-content:start;gap:12px;padding:10px 10px max(14px,env(safe-area-inset-bottom))}
-  .account-welcome-visual{min-height:clamp(230px,39svh,350px);border-radius:17px}
-  .account-caption{gap:3px;padding:14px}
-  .account-caption p{font-size:.83rem}
-  .account-caption .landing-arrow{width:36px;height:36px}
-  .account-welcome-panel{padding:24px 10px 8px}
-  .account-home-link{top:1px;right:10px;font-size:.72rem}
-  .account-welcome-content>img{width:42px;height:42px;margin-bottom:5px}
-  .account-welcome-content h1{font-size:clamp(1.72rem,7vw,2.8rem)}
-  .account-welcome-content>p:not(.error){margin:8px auto 13px;font-size:.89rem}
-  .account-welcome-actions button{min-height:42px}
+  .account-welcome{
+    position:relative;isolation:isolate;overflow:hidden;min-height:calc(100svh - 16px);
+    margin:8px;border-radius:22px;background:#142119;color:#fff;
+    grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto auto auto;
+    gap:0;padding:max(18px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));
+  }
+  .account-welcome-visual,.account-welcome-panel,.account-welcome-content{display:contents}
+  .account-welcome-visual .landing-scenes{inset:0;aspect-ratio:auto;background:#23392d;z-index:-2}
+  .account-welcome-visual .landing-scene-photo{width:max(100%,calc(150svh - 24px));height:max(100%,66.667vw)}
+  .account-welcome-visual::after{
+    z-index:-1;inset:0;
+    background:linear-gradient(180deg,#10211a68,transparent 25%,#10211a55 43%,#101f17e8 76%,#101a15);
+  }
+  .account-home-link{z-index:1;top:18px;left:16px;right:auto;padding:8px;color:#fff;font-size:.75rem;border-radius:999px;background:#142119a8}
+  .account-welcome-content>img{grid-row:1;grid-column:1;justify-self:center;width:52px;height:52px;margin:0}
+  .account-welcome-content h1{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+  .account-welcome-content>p:not(.error){display:none}
+  .account-caption{
+    position:relative;inset:auto;grid-row:3;grid-column:1;min-height:166px;
+    align-content:end;gap:8px;padding:12px 5px;text-align:center;
+  }
+  .account-caption h3{font-size:clamp(1.62rem,7.4vw,2.4rem);letter-spacing:-.046em}
+  .account-caption p{max-width:34ch;margin-inline:auto;font-size:.93rem}
+  .account-caption .landing-scene-controls{justify-content:center;position:relative}
+  .account-caption .landing-arrow{position:absolute;right:0;width:34px;height:34px}
+  .account-welcome-actions{grid-row:4;grid-column:1;width:min(100%,390px);justify-self:center;gap:9px}
+  .account-welcome-actions button{min-height:48px;font-weight:800}
+  .account-welcome-actions .primary{background:#bce79e;color:#172e22}
+  .account-welcome-actions .secondary{background:#fff7e8;color:#172e22;border-color:transparent}
+  .account-welcome-actions .google-auth{display:none}
+  .account-welcome-content .error{grid-row:5;grid-column:1;color:#ffcfbf}
 }

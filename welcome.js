@@ -122,7 +122,7 @@ export function mountAccountWelcome(main){
           <h1 id="accountWelcomeTitle" tabindex="-1">Welcome to <span>Swap Eat</span></h1>
           <p>Join Swap Eat to share or pick up surplus meals in your neighbourhood.</p>
           <div class="account-welcome-actions">
-            <button type="button" class="primary" data-auth="signup">Create account with email</button>
+            <button type="button" class="primary" data-auth="signup">Create account</button>
             ${googleAccountButton()}
             <button type="button" class="secondary" data-auth="signin">Log in</button>
           </div>
@@ -143,6 +143,7 @@ function mountStoryDeck(root){
   const gallery=root.querySelector('.landing-scenes');
   const heading=root.querySelector('[data-story-copy] h3');
   const description=root.querySelector('[data-story-copy] p');
+  const canHover=matchMedia('(hover: hover)');
   let index=0,inView=false,timer,zoom,transition,swipeStart;
   const loadPhoto=new Image();
   loadPhoto.onload=loadPhoto.onerror=()=>photos.forEach(photo=>photo.classList.remove('image-loading'));
@@ -165,7 +166,8 @@ function mountStoryDeck(root){
   }
   function schedule(){
     clearInterval(timer);
-    const running=inView&&!reducedMotion.matches&&!document.hidden&&!root.matches(':hover,:focus-within');
+    const running=inView&&!reducedMotion.matches&&!document.hidden&&
+      !(canHover.matches&&root.matches(':hover'))&&!root.querySelector(':focus-visible');
     if(running){
       zoom?.play();
       timer=setInterval(()=>show(index+1),storyDuration);
