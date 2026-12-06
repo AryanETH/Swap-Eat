@@ -672,3 +672,5 @@ img.image-loading{color:transparent}
   content:"";position:absolute;inset:7px;border-radius:50%;background:#ffde65;
 }
 .food-map-marker-distant{border-style:dotted}
+.listing-camera-screen{position:relative;width:min(100%,420px)}
+.listing-camera .listing-camera-switch{position:absolute;right:12px;bottom:12px;display:grid;place-items:center;width:44px;height:44px;padding:0;margin:0;border:1px solid #ffffff90;border-radius:50%;color:#fff;background:#15251fe8}
