@@ -685,5 +685,9 @@ img.image-loading{color:transparent}
 .request-identity .community-avatar{width:34px;height:34px;flex:0 0 34px;font-size:.78rem}
 .request-identity small,.request-identity strong{display:block}
 .request-identity small{color:var(--muted);font-size:.73rem}
+@media(max-width:680px){
+  .food-map-marker .map-meal-photo img,.category-art img{object-fit:contain}
+  .profile-overview-actions [data-action="logout"]{background:#ad2733;border-color:#ad2733;color:#fff}
+}
 .listing-camera-screen{position:relative;width:min(100%,420px)}
 .listing-camera .listing-camera-switch{position:absolute;right:12px;bottom:12px;display:grid;place-items:center;width:44px;height:44px;padding:0;margin:0;border:1px solid #ffffff90;border-radius:50%;color:#fff;background:#15251fe8}

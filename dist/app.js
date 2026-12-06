@@ -1,7 +1,7 @@
 import * as data from './data.js?v=request-identity-1';
 import {alertsEnabled,changeAlerts,showAlert} from './web-alerts.js?v=community-1';
 import {findAddress,lookupPlaceName} from './address-search.js?v=onboarding-map-1';
-import {mountWelcome,mountAccountWelcome,googleAccountButton} from './welcome.js?v=mobile-welcome-1';
+import {mountWelcome,mountAccountWelcome,googleAccountButton} from './welcome.js?v=phone-polish-1';
 import {bindListingCamera} from './listing-camera.js?v=household-swap-1';
 import {foodNames,impactSource,landfillImpactMg,listedFoodGrams,pickupImpact,rankPickupImpact} from './impact.js?v=public-impact-1';
 import {createMap,getCurrentLocation,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=onboarding-map-1';
