@@ -91,14 +91,17 @@ service cloud.firestore {
       allow update: if signedIn() && request.auth.uid == uid &&
         validImpact(request.resource.data, uid, resource.data);
     }
+    function validDisplayIdentity(d) {
+      return d.name is string && d.name.size() > 0 && d.name.size() <= 60 &&
+        d.avatar is string && d.avatar.size() <= 120000 &&
+        (d.avatar == '' || d.avatar.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$') ||
+         d.avatar.matches('^https://lh3[.]googleusercontent[.]com/[^\\s]+$'));
+    }
     match /leaderboardProfiles/{uid} {
       function validPublicProfile(d) {
         return d.keys().hasOnly(['name','avatar','public']) &&
           (!('public' in d) || d.public is bool) &&
-          d.name is string && d.name.size() > 0 && d.name.size() <= 60 &&
-          d.avatar is string && d.avatar.size() <= 120000 &&
-          (d.avatar == '' || d.avatar.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$') ||
-           d.avatar.matches('^https://lh3[.]googleusercontent[.]com/[^ ]+$'));
+          validDisplayIdentity(d);
       }
       allow get, list: if signedIn() || resource.data.public == true;
       allow create, update: if signedIn() && request.auth.uid == uid && validPublicProfile(request.resource.data);
@@ -323,12 +326,14 @@ service cloud.firestore {
         (request.resource.data.status == 'available' && reopensSwapMeal()));
     }
     function validRequest(id, d, listing) {
-      return d.keys().hasOnly(['listing','title','owner','buyer','pickup','message','status','createdAt','offeredListing','requestedMode']) &&
+      return d.keys().hasOnly(['listing','title','owner','buyer','pickup','message','status','createdAt','offeredListing','requestedMode','requester']) &&
         d.listing is string && id == d.listing + '_' + request.auth.uid &&
         d.owner == listing.owner && d.buyer == request.auth.uid && d.owner != d.buyer &&
         d.title == listing.title && d.pickup == listing.pickup &&
         d.status == 'pending' && d.createdAt is int && d.message is string &&
         d.message.size() <= 350 && validOfferMode(listing) &&
+        (!('requester' in d) || (d.requester is map && d.requester.keys().hasOnly(['name','avatar']) &&
+          validDisplayIdentity(d.requester))) &&
         (!('requestedMode' in d) || d.requestedMode == listing.mode) &&
         (listing.mode == 'Swap'
           ? hasSwapOffer(d) && d.offeredListing is string && d.offeredListing.size() <= 128 && swapOfferAvailable(d,listing)
