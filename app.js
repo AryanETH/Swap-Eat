@@ -1,4 +1,4 @@
-import * as data from './data.js?v=household-swap-1';
+import * as data from './data.js?v=request-identity-1';
 import {alertsEnabled,changeAlerts,showAlert} from './web-alerts.js?v=community-1';
 import {findAddress,lookupPlaceName} from './address-search.js?v=onboarding-map-1';
 import {mountWelcome,mountAccountWelcome,googleAccountButton} from './welcome.js?v=mobile-welcome-1';
@@ -893,6 +893,25 @@ function renderRequestPhotos(main){
     });
   }
 }
+function requesterMarkup(identity){
+  const name=identity?.name||'Swap Eat member';
+  return avatarMarkup(name,identity?.avatar)+'<div><small>Requested by</small><strong>'+escape(name)+'</strong></div>';
+}
+const previousRequesterProfiles=new Map();
+function loadPreviousRequesters(content){
+  for(const identity of content.querySelectorAll('[data-previous-requester]')){
+    const uid=identity.dataset.previousRequester;
+    if(!previousRequesterProfiles.has(uid)){
+      previousRequesterProfiles.set(uid,data.getLeaderboardProfile(uid).catch(()=>{
+        previousRequesterProfiles.delete(uid);
+        return null;
+      }));
+    }
+    previousRequesterProfiles.get(uid).then(profile=>{
+      if(profile?.name&&identity.isConnected)identity.innerHTML=requesterMarkup(profile);
+    });
+  }
+}
 let requestPresentation='';
 function myRequests(){
   const main=$('main');
@@ -912,6 +931,8 @@ function myRequests(){
     return '<article class="row request-card'+(listing?' with-photos':'')+'">'+
       (listing?'<div class="request-photos" data-request-listing="'+escape(listing.id)+'">'+media(listing,'request-photo')+'</div>':'')+
       '<div class="request-card-body"><strong>'+escape(r.status==='pending'&&listing?listing.title:r.title)+'</strong>'+
+      (received?'<div class="request-identity"'+(!r.requester?' data-previous-requester="'+escape(r.buyer)+'"':'')+'>'+
+        requesterMarkup(r.requester)+'</div>':'')+
       (summary?'<p class="muted">'+escape(summary)+'</p>':'')+
       (r.offeredListing?'<p><strong>'+ (received?'Offered in return':'Your meal in return')+'</strong> '+
         (offer?'<button class="chip" data-item="'+escape(offer.id)+'">'+escape(offer.title)+'</button>':'Meal unavailable')+'</p>':'')+
@@ -932,9 +953,13 @@ function myRequests(){
   requestPresentation=markup;
   const content=document.createElement('section');
   content.className='request-content';
+  content.addEventListener('error',event=>{
+    if(event.target.matches?.('.request-identity img'))event.target.remove();
+  },true);
   content.innerHTML=markup;
   main.replaceChildren(content);
   renderRequestPhotos(content);
+  if(received)loadPreviousRequesters(content);
 }
 function closeChatSubscription() {
   stopChat?.();
@@ -1861,11 +1886,16 @@ function requestPickup(item){
     (item.mode==='Deal'?'<p>Arrange payment at pickup.</p>':'')+'</div>';
   const choice=swap?'<label>Your meal to offer<select name="offeredListing" required><option value="">Choose one of your listings</option>'+
     offers.map(meal=>'<option value="'+escape(meal.id)+'">'+escape(meal.title+' · '+meal.servings+' '+(meal.unit||'servings')+' · '+shortTime(meal.pickup))+'</option>').join('')+'</select></label>':'';
-  form(swap?'Offer a swap':'Request food',summary+choice+'<label>Pickup note (optional)<textarea name="message" rows="3" maxlength="350"></textarea></label>','Send request',async values=>{
+  form(swap?'Offer a swap':'Request food',summary+choice+'<label>Pickup note (optional)<textarea name="message" rows="3" maxlength="350"></textarea></label>'+
+    '<p class="muted">The provider can see your display name and profile photo.</p>','Send request',async values=>{
     const note=values.message.trim();
     if(swap&&!data.canOfferMeal(find(values.offeredListing),user.uid))throw new Error('Choose one of your available household listings.');
     if(!withinPickupLimit(find(item.id))) throw new Error('Pickups are limited to 3 km from your selected location.');
-    await data.request(item,note,profile?.phone,values.offeredListing);
+    const requester={
+      name:publicLeaderboardProfile?.name||profile?.name||user.displayName,
+      avatar:publicLeaderboardProfile?.avatar||user.photoURL
+    };
+    await data.request(item,note,profile?.phone,values.offeredListing,requester);
     discovery.clearRequested(item.id);
     dialog.close();requestTab='sent';go('requests');toast('Request sent');
   });
@@ -2066,6 +2096,7 @@ data.start((l,r,ready)=>{
   authReady=true;
   if(user?.uid!==who?.uid){profileResume=null;providerKind=null;}
   user=who;profile=null;publicLeaderboardProfile=null;alertListingIds=alertRequestStates=null;profileLoading=Boolean(who&&!data.isDemo);
+  previousRequesterProfiles.clear();
   initialPinPrompted=false;
   onboardingAddress=who?readPickupDraft(who.uid):null;
   if(!gpsLocation)position=selectedAddress()?.point||onboardingAddress?.point;

@@ -681,5 +681,9 @@ img.image-loading{color:transparent}
 }
 .food-map-marker-distant .map-meal-ring,.food-map-marker-distant .map-meal-ring::after{border-style:dotted}
 .food-map-marker-ending .map-meal-ring::after{border-color:#ffd267}
+.request-identity{display:flex;align-items:center;gap:9px;margin:8px 0}
+.request-identity .community-avatar{width:34px;height:34px;flex:0 0 34px;font-size:.78rem}
+.request-identity small,.request-identity strong{display:block}
+.request-identity small{color:var(--muted);font-size:.73rem}
 .listing-camera-screen{position:relative;width:min(100%,420px)}
 .listing-camera .listing-camera-switch{position:absolute;right:12px;bottom:12px;display:grid;place-items:center;width:44px;height:44px;padding:0;margin:0;border:1px solid #ffffff90;border-radius:50%;color:#fff;background:#15251fe8}

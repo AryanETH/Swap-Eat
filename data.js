@@ -227,10 +227,13 @@ function checkSwapOffer(listing,offeredId,offered,buyer){
     throw new Error('This listing is no longer offered as a swap.');
   }
 }
-export async function request(item,message,buyerPhone,offeredListing=''){
+export async function request(item,message,buyerPhone,offeredListing='',identity={}){
   const id=item.id+'_'+currentUser.uid;
+  const name=String(identity.name||currentUser.displayName||'').trim().slice(0,60)||'Swap Eat member';
+  const photo=String(identity.avatar||currentUser.photoURL||'');
+  const avatar=photo.length<=120000&&(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$|^https:\/\/lh3\.googleusercontent\.com\/[^\s]+$/).test(photo)?photo:'';
   const entry={listing:item.id,title:item.title,owner:item.owner,buyer:currentUser.uid,pickup:item.pickup,message,status:'pending',createdAt:Date.now(),requestedMode:item.mode,
-    ...(offeredListing?{offeredListing}:{})};
+    requester:{name,avatar},...(offeredListing?{offeredListing}:{})};
   if(isDemo){
     if(cache.requests.some(r=>r.id===id)) throw new Error('You already requested this listing.');
     const listing=cache.listings.find(l=>l.id===item.id);
@@ -440,10 +443,11 @@ export function syncCollectedWeights(listings,requests,uid){
   }
 }
 
-export async function getLeaderboardProfile(){
-  if(isDemo)return null;
-  const snap=await F.getDoc(ref('leaderboardProfiles',currentUser.uid));
-  return snap.exists()?snap.data():null;
+export async function getLeaderboardProfile(uid=currentUser?.uid){
+  if(isDemo||!currentUser||!uid)return null;
+  const snap=await F.getDoc(ref('leaderboardProfiles',uid));
+  const profile=snap.data();
+  return uid===currentUser?.uid||profile?.public===true?profile||null:null;
 }
 
 export async function saveLeaderboardProfile(publicProfile){
