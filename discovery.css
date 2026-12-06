@@ -671,6 +671,4 @@ img.image-loading{color:transparent}
 .pickup-pin-marker span::after{
   content:"";position:absolute;inset:7px;border-radius:50%;background:#ffde65;
 }
-.map-legend{display:flex;align-items:baseline;gap:8px;margin:5px 0 10px;color:var(--muted);font-size:.82rem}
-.map-legend[hidden]{display:none}
-.map-legend span{width:10px;height:10px;flex:0 0 10px;border-radius:50%;background:#546260}
+.food-map-marker-distant{border-style:dotted}
