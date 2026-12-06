@@ -671,6 +671,15 @@ img.image-loading{color:transparent}
 .pickup-pin-marker span::after{
   content:"";position:absolute;inset:7px;border-radius:50%;background:#ffde65;
 }
-.food-map-marker-distant{border-style:dotted}
+.food-map-marker{border:0;background:#26372f}
+.map-meal-photo{position:absolute;inset:5px;display:grid;place-items:center;overflow:hidden;border-radius:50%;background:var(--sage)}
+.map-meal-ring,.map-meal-ring::after{position:absolute;border:3px solid;border-radius:50%;pointer-events:none}
+.map-meal-ring{inset:0;border-color:#a4b6aa80}
+.map-meal-ring::after{
+  content:"";inset:-3px;border-color:#fff;
+  mask-image:conic-gradient(#000 var(--meal-expiry-angle,360deg),transparent 0);
+}
+.food-map-marker-distant .map-meal-ring,.food-map-marker-distant .map-meal-ring::after{border-style:dotted}
+.food-map-marker-ending .map-meal-ring::after{border-color:#ffd267}
 .listing-camera-screen{position:relative;width:min(100%,420px)}
 .listing-camera .listing-camera-switch{position:absolute;right:12px;bottom:12px;display:grid;place-items:center;width:44px;height:44px;padding:0;margin:0;border:1px solid #ffffff90;border-radius:50%;color:#fff;background:#15251fe8}

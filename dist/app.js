@@ -395,6 +395,7 @@ function tickExpiryCountdowns(){
     const label=expiryLabel(Number(clock.dataset.expiryAt),now);
     if (clock.textContent!==label) clock.textContent=label;
   }
+  if(marketMap)updateMapExpiryRings(now);
 }
 const find=(id)=>listings.find(l=>l.id===id);
 const available=(item)=>item?.status==='available' && Date.parse(item.pickup)>Date.now();
@@ -724,6 +725,7 @@ function observeMapPhotos(element,map){
   map.once('unload',()=>observer.disconnect());
   return {
     observe(target,item){items.set(target,item);observer.observe(target);},
+    unobserve(target){observer.unobserve(target);},
     reset(){observer.disconnect();}
   };
 }
@@ -736,11 +738,27 @@ async function showMapPhoto(item,target){
   image.onload=()=>{if(target.isConnected)target.replaceChildren(image);};
   image.src=source;
 }
+function updateMapExpiryRings(now){
+  for(const [marker,{deadline,start}] of mapPins.expiries){
+    const pin=marker.getElement();
+    if(deadline<=now){
+      mapPins.photos.unobserve(pin.querySelector('.map-meal-photo'));
+      mapPins.removeLayer(marker);
+      mapPins.expiries.delete(marker);
+      continue;
+    }
+    const remaining=deadline-now;
+    const degrees=360*Math.min(1,remaining/(deadline-start));
+    pin.style.setProperty('--meal-expiry-angle',degrees+'deg');
+    pin.classList.toggle('food-map-marker-ending',remaining<=15*60*1000);
+  }
+}
 function renderMap(items,element){
   if(!marketMap){
     marketMap=createMap(element,position||indiaCenter,position?13:5,{onLocate:useSearchPoint,requestLocation:requestSearchLocation});
     mapPins=L.layerGroup().addTo(marketMap);
     mapPins.photos=observeMapPhotos(element,marketMap);
+    mapPins.expiries=new Map();
   }
   marketMap.invalidateSize();
   if(!position){
@@ -765,26 +783,36 @@ function renderMap(items,element){
     marketMap.fitBounds(radius.getBounds(),{padding:[30,30],maxZoom:19,animate:false});
     fitRadius=false;
   }
-  const signature=JSON.stringify([position,items.map(item=>[item.id,item.status,item.location.lat,item.location.lng,item.updatedAt])]);
+  const signature=JSON.stringify([position,items.map(item=>[item.id,item.status,item.location.lat,item.location.lng,item.updatedAt,item.pickup,item.createdAt])]);
   if(mapPins.signature===signature)return;
   mapPins.signature=signature;
   mapPins.photos.reset();
+  mapPins.expiries.clear();
   mapPins.clearLayers();
+  const now=Date.now();
   for(const item of items){
+    const deadline=Date.parse(item.pickup);
+    if(deadline<=now)continue;
+    const start=Number.isFinite(item.createdAt)&&item.createdAt<deadline?item.createdAt:deadline-2*60*60*1000;
     const inRange=withinPickupLimit(item);
     const className='food-map-marker'+(inRange?'':' food-map-marker-distant');
     const marker=L.marker(item.location,{interactive:inRange,keyboard:inRange,zIndexOffset:inRange?1000:0,
       title:inRange?item.title:'',alt:item.title,
-      icon:L.divIcon({className,html:'<span aria-hidden="true">🍽</span>',iconSize:[52,52],iconAnchor:[26,26]})});
+      icon:L.divIcon({className,html:'<span class="map-meal-photo" aria-hidden="true">🍽</span><span class="map-meal-ring" aria-hidden="true"></span>',
+        iconSize:[52,52],iconAnchor:[26,26]})});
     if(inRange){
       const title=escape(item.title);
       const provider=escape(item.providerName||item.provider);
       marker.bindTooltip(title+' · '+provider)
-        .bindPopup('<strong>'+title+'</strong><br>'+provider+' · '+money(item)+'<br><button class="map-listing" data-item="'+escape(item.id)+'">View food</button> '+mapDirections(item));
+        .bindPopup(()=>'<strong>'+title+'</strong><br>'+provider+' · '+money(item)+
+          '<br><span data-expiry-at="'+deadline+'">'+expiryLabel(deadline)+'</span><br>'+
+          '<button class="map-listing" data-item="'+escape(item.id)+'">View food</button> '+mapDirections(item));
     }
     marker.addTo(mapPins);
-    mapPins.photos.observe(marker.getElement(),item);
+    mapPins.photos.observe(marker.getElement().querySelector('.map-meal-photo'),item);
+    mapPins.expiries.set(marker,{deadline,start});
   }
+  updateMapExpiryRings(now);
 }
 function shortTime(value){
   const pickup=new Date(value);
