@@ -17,7 +17,7 @@ const demoLocations = [
   {lat:23.2798,lng:77.3647},{lat:23.2948,lng:77.3475}
 ];
 const freshDemo = () => ({listings: demoItems.map(([title, category, mode, area, servings, price, photo], i) => ({
-  id:'sample-'+i,title,category,mode,area,servings,price,photo,owner:'sample',provider:i%2?'Kitchen':'Community',
+  id:'sample-'+i,title,category,mode,area,servings,price,photo,owner:'sample',provider:mode==='Deal'?'Restaurant':i%2?'Kitchen':'Community',
   pickup:new Date(Date.now()+(3+i)*hour).toISOString(),createdAt:Date.now()-i*60000,
   ingredients:['Rice, vegetables, spices','Wheat bread, vegetables, cheese','Wheat flour, yeast, salt','Bananas','Mixed leafy greens','Wheat, milk, eggs, cocoa'][i],
   status:'available',location:demoLocations[i],diet:'Veg'
@@ -213,11 +213,29 @@ export async function getPhotos(item){
   const snapshot=await F.getDoc(F.doc(ref('listings',item.id),'media','photos'));
   return snapshot.exists()?snapshot.data().photos:[];
 }
-export async function request(item,message,buyerPhone){
+const canRequestListing=listing=>listing?.status==='available'&&Date.parse(listing.pickup)>Date.now();
+export const isBusinessProvider=provider=>['Restaurant','Store','Café'].includes(provider);
+export const offerModes=provider=>isBusinessProvider(provider)?['Share','Deal']:['Share','Swap'];
+export const canOfferMeal=(listing,uid)=>canRequestListing(listing)&&listing.owner===uid&&
+  ['Community','Kitchen'].includes(listing.provider)&&['Share','Swap'].includes(listing.mode);
+function checkSwapOffer(listing,offeredId,offered,buyer){
+  if(!offerModes(listing.provider).includes(listing.mode))throw new Error('This offer needs to be updated by its provider.');
+  if(listing.mode==='Swap'){
+    if(!['Community','Kitchen'].includes(listing.provider)||!offeredId||!canOfferMeal(offered,buyer))
+      throw new Error('Choose one of your available household meal listings to offer in return.');
+  }else if(offeredId){
+    throw new Error('This listing is no longer offered as a swap.');
+  }
+}
+export async function request(item,message,buyerPhone,offeredListing=''){
   const id=item.id+'_'+currentUser.uid;
-  const entry={listing:item.id,title:item.title,owner:item.owner,buyer:currentUser.uid,pickup:item.pickup,message,status:'pending',createdAt:Date.now()};
+  const entry={listing:item.id,title:item.title,owner:item.owner,buyer:currentUser.uid,pickup:item.pickup,message,status:'pending',createdAt:Date.now(),requestedMode:item.mode,
+    ...(offeredListing?{offeredListing}:{})};
   if(isDemo){
     if(cache.requests.some(r=>r.id===id)) throw new Error('You already requested this listing.');
+    const listing=cache.listings.find(l=>l.id===item.id);
+    if(!canRequestListing(listing)||listing.mode!==item.mode)throw new Error('This listing has changed. Open it again.');
+    checkSwapOffer(listing,offeredListing,cache.listings.find(l=>l.id===offeredListing),entry.buyer);
     cache.requests.unshift({...entry,id});
     demoSave();
     return;
@@ -225,39 +243,53 @@ export async function request(item,message,buyerPhone){
   return F.runTransaction(db,async tx=>{
     const listingRef=ref('listings',item.id);
     const requestRef=ref('requests',id);
-    const listingSnap=await tx.get(listingRef);
-    if(!listingSnap.exists() || listingSnap.data().status!=='available' ||
-       Date.parse(listingSnap.data().pickup)<=Date.now()) throw new Error('This listing is no longer available.');
-    tx.set(requestRef,entry);
+    const listing=(await tx.get(listingRef)).data();
+    if(!canRequestListing(listing)||listing.mode!==item.mode)throw new Error('This listing has changed. Open it again.');
+    const offered=offeredListing?(await tx.get(ref('listings',offeredListing))).data():null;
+    checkSwapOffer(listing,offeredListing,offered,entry.buyer);
+    tx.set(requestRef,{...entry,title:listing.title,pickup:listing.pickup});
     tx.set(F.doc(requestRef,'contacts',currentUser.uid),{phone:buyerPhone});
   });
 }
 export async function respond(item,status,pickupNote='',ownerPhone=''){
   const update={status,pickupNote};
   if(isDemo){
+    const original=cache.requests.find(r=>r.id===item.id);
+    if(original?.status!=='pending')throw new Error('This request is already closed.');
     if(status==='accepted'){
-      const listing=cache.listings.find(l=>l.id===item.listing);
-      listing.status='reserved';
+      const listing=cache.listings.find(l=>l.id===original.listing);
+      const offered=cache.listings.find(l=>l.id===original.offeredListing);
+      if(!canRequestListing(listing)||(original.requestedMode&&original.requestedMode!==listing.mode))
+        throw new Error('The listing is no longer available on the requested terms.');
+      checkSwapOffer(listing,original.offeredListing,offered,original.buyer);
+      const reservation={status:'reserved',acceptedRequest:item.id};
+      Object.assign(listing,reservation);
+      if(offered)Object.assign(offered,reservation);
       update.title=listing.title;
       update.pickup=listing.pickup;
     }
-    Object.assign(cache.requests.find(r=>r.id===item.id),update);
+    Object.assign(original,update);
     demoSave();
     return;
   }
   return F.runTransaction(db,async tx=>{
     const requestRef=ref('requests',item.id);
-    const original=await tx.get(requestRef);
-    if(!original.exists() || original.data().status!=='pending') throw new Error('This request is already closed.');
+    const original=(await tx.get(requestRef)).data();
+    if(original?.status!=='pending') throw new Error('This request is already closed.');
     if(status==='accepted'){
-      const listingRef=ref('listings',item.listing);
-      const listingSnap=await tx.get(listingRef);
-      if(!listingSnap.exists() || listingSnap.data().status!=='available' ||
-         Date.parse(listingSnap.data().pickup)<=Date.now()) throw new Error('This listing is no longer available.');
-      tx.update(listingRef,{status:'reserved',acceptedRequest:item.id});
+      const listingRef=ref('listings',original.listing);
+      const listing=(await tx.get(listingRef)).data();
+      if(!canRequestListing(listing)||(original.requestedMode&&original.requestedMode!==listing.mode))
+        throw new Error('The listing is no longer available on the requested terms.');
+      const offeredRef=original.offeredListing?ref('listings',original.offeredListing):null;
+      const offered=offeredRef?(await tx.get(offeredRef)).data():null;
+      checkSwapOffer(listing,original.offeredListing,offered,original.buyer);
+      const reservation={status:'reserved',acceptedRequest:item.id};
+      tx.update(listingRef,reservation);
+      if(offeredRef)tx.update(offeredRef,reservation);
       tx.set(F.doc(requestRef,'contacts',currentUser.uid),{phone:ownerPhone});
-      update.title=listingSnap.data().title;
-      update.pickup=listingSnap.data().pickup;
+      update.title=listing.title;
+      update.pickup=listing.pickup;
     }
     tx.update(requestRef,update);
   });
@@ -272,6 +304,7 @@ export async function withdraw(item){
   const validatePickup=pickup=>{
     if(pickup?.status!=='accepted'||pickup.listing!==item.id||pickup.owner!==uid)
       throw new Error('The pickup changed. Review the listing before delisting.');
+    if(pickup.offeredListing)throw new Error('Cancel the swap in Requests before delisting.');
   };
   if(isDemo){
     const listing=cache.listings.find(row=>row.id===item.id);
@@ -299,28 +332,44 @@ export async function withdraw(item){
 }
 
 export async function release(item){
+  const validate=(request,listing,offered)=>{
+    if(request?.status!=='accepted'||!(request.offeredListing?[request.owner,request.buyer].includes(currentUser.uid):request.owner===currentUser.uid)||
+       !reservedFor(listing,item.id)||(request.offeredListing&&!reservedFor(offered,item.id)))
+      throw new Error('This request is already closed.');
+  };
+  const reopened=listing=>Date.parse(listing.pickup)>Date.now()?'available':'expired';
   if (isDemo) {
     const request=cache.requests.find(entry=>entry.id===item.id);
     const listing=cache.listings.find(entry=>entry.id===item.listing);
-    if (request?.owner!==currentUser.uid || request.status!=='accepted' || listing?.status!=='reserved' ||
-        Date.parse(listing.pickup)<=Date.now()) throw new Error('This request is already closed.');
+    const offered=cache.listings.find(entry=>entry.id===request?.offeredListing);
+    validate(request,listing,offered);
     Object.assign(request,{status:'declined',pickupNote:''});
-    listing.status='available';
+    for(const meal of [listing,offered].filter(Boolean)){
+      meal.status=reopened(meal);
+      if(meal.status==='available')delete meal.acceptedRequest;
+    }
     demoSave();
     return;
   }
   return F.runTransaction(db,async tx=>{
     const requestRef=ref('requests',item.id);
-    const listingRef=ref('listings',item.listing);
-    const requestSnap=await tx.get(requestRef);
-    const listingSnap=await tx.get(listingRef);
-    if(!requestSnap.exists() || requestSnap.data().status!=='accepted' ||
-       !listingSnap.exists() || listingSnap.data().acceptedRequest!==item.id)
-      throw new Error('This request is already closed.');
+    const request=(await tx.get(requestRef)).data();
+    if(!request)throw new Error('This request is already closed.');
+    const listingRef=ref('listings',request.listing);
+    const listing=(await tx.get(listingRef)).data();
+    const offeredRef=request.offeredListing?ref('listings',request.offeredListing):null;
+    const offered=offeredRef?(await tx.get(offeredRef)).data():null;
+    validate(request,listing,offered);
     tx.update(requestRef,{status:'declined',pickupNote:''});
-    tx.update(listingRef,{status:'available',acceptedRequest:F.deleteField()});
+    for(const [meal,path] of [[listing,listingRef],[offered,offeredRef]]){
+      if(meal?.status==='reserved'){
+        const status=reopened(meal);
+        tx.update(path,status==='available'?{status,acceptedRequest:F.deleteField()}:{status});
+      }
+    }
   });
 }
+const reservedFor=(meal,id)=>meal?.acceptedRequest===id&&['reserved','expired'].includes(meal.status);
 
 export async function matchedPhone(item){
   if (isDemo) return '';
@@ -490,6 +539,9 @@ export async function completePickup(item, code, grams = null) {
     const expected=manual?secret?.code?.slice(0,4):secret?.code;
     if (expected!==code || secret.expiresAt<=Date.now()) throw new Error('Pickup code is incorrect or expired.');
     const listing=cache.listings.find(entry=>entry.id===original.listing);
+    const offered=cache.listings.find(entry=>entry.id===original.offeredListing);
+    if(!reservedFor(listing,item.id)||(original.offeredListing&&!reservedFor(offered,item.id)))
+      throw new Error('The meals are no longer reserved for this pickup.');
     if (grams !== null) {
       if (listing?.mode !== 'Swap' || listing.owner !== currentUser.uid ||
           !['reserved','expired'].includes(listing.status))
@@ -498,6 +550,7 @@ export async function completePickup(item, code, grams = null) {
       original.impactGrams=grams;
     }
     if (listing) Object.assign(listing,{status:'collected',...(grams===null?{}:{impactGrams:grams})});
+    if(offered)offered.status='collected';
     original.status='collected';
     delete cache.pickupCodes[item.id];
     if(cache.pickupAttempts)delete cache.pickupAttempts[item.id];
@@ -512,8 +565,11 @@ export async function completePickup(item, code, grams = null) {
       throw new Error('This pickup is already closed.');
     const listingRef=ref('listings',original.listing);
     const listing=(await tx.get(listingRef)).data();
-    if (!listing || listing.owner!==original.owner || listing.acceptedRequest!==item.id ||
-        !['reserved','expired'].includes(listing.status)) throw new Error('This food is no longer reserved for this pickup.');
+    const offeredRef=original.offeredListing?ref('listings',original.offeredListing):null;
+    const offered=offeredRef?(await tx.get(offeredRef)).data():null;
+    if (!reservedFor(listing,item.id)||listing.owner!==original.owner||
+        (offeredRef&&(!reservedFor(offered,item.id)||offered.owner!==original.buyer)))
+      throw new Error('The meals are no longer reserved for this pickup.');
     if (grams !== null) {
       if (listing.mode!=='Swap') throw new Error('This pickup is no longer eligible for leaderboard credit.');
       const scoreRef = ref('impactLeaderboard',original.owner);
@@ -521,6 +577,7 @@ export async function completePickup(item, code, grams = null) {
       tx.set(scoreRef,addImpact(score,listing,item.id,grams));
     }
     tx.update(listingRef,{status:'collected',...(grams===null?{}:{impactGrams:grams})});
+    if(offeredRef)tx.update(offeredRef,{status:'collected'});
     tx.set(F.doc(target,'handoff','confirmation'),{code,acknowledgedAt:F.serverTimestamp()});
     tx.update(target,{status:'collected',...(grams===null?{}:{impactGrams:grams})});
   });

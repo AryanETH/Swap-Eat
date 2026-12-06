@@ -108,12 +108,34 @@ service cloud.firestore {
       return listing.status == 'available' &&
         listing.pickupAt > request.time.toMillis();
     }
+    function householdMeal(listing) {
+      return listing.provider in ['Community','Kitchen'];
+    }
+    function validOfferMode(listing) {
+      return listing.mode == 'Share' ||
+        (householdMeal(listing) && listing.mode == 'Swap') ||
+        (listing.provider in ['Restaurant','Store','Café'] && listing.mode == 'Deal');
+    }
+    function hasSwapOffer(pickup) {
+      return 'offeredListing' in pickup;
+    }
+    function swapOfferAvailable(pickup, listing) {
+      let offer=get(listingPath(pickup.offeredListing)).data;
+      return pickup.offeredListing != pickup.listing && listing.mode == 'Swap' && householdMeal(listing) &&
+        active(offer) && offer.owner == pickup.buyer && householdMeal(offer) && offer.mode in ['Share','Swap'];
+    }
+    function reservedFor(meal,id) {
+      return meal.status in ['reserved','expired'] && meal.acceptedRequest == id;
+    }
+    function released(meal) {
+      return meal.status == 'expired' || (meal.status == 'available' && !('acceptedRequest' in meal));
+    }
     function validListing(d) {
       return d.keys().hasOnly(['title','category','mode','provider','area','servings',
           'price','pickup','pickupAt','ingredients','description','owner','status','createdAt','providerName','location','photoCount','unit','diet','publicPhone','updatedAt','cookedAt']) &&
         d.title is string && d.title.size() > 0 && d.title.size() <= 70 &&
         d.category in ['Meals','Bakery','Produce'] &&
-        d.mode in ['Share','Swap','Deal'] &&
+        validOfferMode(d) &&
         d.provider in ['Community','Kitchen','Restaurant','Café','Store'] &&
         d.area is string && d.area.size() > 0 && d.area.size() <= 90 &&
         d.servings is number && d.servings >= 0.01 && d.servings <= 10000 &&
@@ -253,6 +275,7 @@ service cloud.firestore {
       allow update: if signedIn() && resource.data.owner == request.auth.uid &&
         (resource.data.status == 'available' || resource.data.status == 'reserved') && (
           (request.resource.data.status == 'removed' &&
+            (resource.data.status == 'available' || !hasSwapOffer(get(requestPath(resource.data.acceptedRequest)).data)) &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])) ||
           (resource.data.status == 'reserved' && resource.data.pickupAt > request.time.toMillis() && request.resource.data.status == 'available' &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','acceptedRequest']) &&
@@ -262,14 +285,54 @@ service cloud.firestore {
             getAfter(requestPath(request.resource.data.acceptedRequest)).data.listing == listingId &&
             getAfter(requestPath(request.resource.data.acceptedRequest)).data.status == 'accepted')
         );
+      function reservesOfferedMeal() {
+        let id=request.resource.data.acceptedRequest;
+        let original=get(requestPath(id)).data;
+        let accepted=getAfter(requestPath(id)).data;
+        return hasSwapOffer(original) && original.offeredListing == listingId &&
+          original.status == 'pending' && accepted.status == 'accepted' &&
+          original.owner == request.auth.uid && original.buyer == resource.data.owner &&
+          active(resource.data) && householdMeal(resource.data) && resource.data.mode in ['Share','Swap'] &&
+          request.resource.data.status == 'reserved' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','acceptedRequest']);
+      }
+      function completesOfferedMeal() {
+        let id=resource.data.acceptedRequest;
+        let original=get(requestPath(id)).data;
+        let completed=getAfter(requestPath(id)).data;
+        return hasSwapOffer(original) && original.offeredListing == listingId &&
+          original.status == 'accepted' && completed.status == 'collected' &&
+          original.owner == request.auth.uid && original.buyer == resource.data.owner &&
+          reservedFor(resource.data,id) && request.resource.data.status == 'collected' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      }
+      function reopensSwapMeal() {
+        let id=resource.data.acceptedRequest;
+        let original=get(requestPath(id)).data;
+        let declined=getAfter(requestPath(id)).data;
+        return hasSwapOffer(original) && listingId in [original.listing,original.offeredListing] &&
+          original.status == 'accepted' && declined.status == 'declined' &&
+          request.auth.uid in [original.owner,original.buyer] &&
+          resource.data.status == 'reserved' && resource.data.pickupAt > request.time.toMillis() &&
+          request.resource.data.status == 'available' && !('acceptedRequest' in request.resource.data) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','acceptedRequest']);
+      }
+      allow update: if signedIn() && (
+        (request.resource.data.status == 'reserved' && reservesOfferedMeal()) ||
+        (request.resource.data.status == 'collected' && completesOfferedMeal()) ||
+        (request.resource.data.status == 'available' && reopensSwapMeal()));
     }
     function validRequest(id, d, listing) {
-      return d.keys().hasOnly(['listing','title','owner','buyer','pickup','message','status','createdAt']) &&
+      return d.keys().hasOnly(['listing','title','owner','buyer','pickup','message','status','createdAt','offeredListing','requestedMode']) &&
         d.listing is string && id == d.listing + '_' + request.auth.uid &&
         d.owner == listing.owner && d.buyer == request.auth.uid && d.owner != d.buyer &&
         d.title == listing.title && d.pickup == listing.pickup &&
         d.status == 'pending' && d.createdAt is int && d.message is string &&
-        d.message.size() <= 350 && (listing.mode != 'Swap' || d.message.size() > 0) &&
+        d.message.size() <= 350 && validOfferMode(listing) &&
+        (!('requestedMode' in d) || d.requestedMode == listing.mode) &&
+        (listing.mode == 'Swap'
+          ? hasSwapOffer(d) && d.offeredListing is string && d.offeredListing.size() <= 128 && swapOfferAvailable(d,listing)
+          : !hasSwapOffer(d)) &&
         active(listing);
     }
     match /requests/{id} {
@@ -352,6 +415,9 @@ service cloud.firestore {
         get(listingPath(resource.data.listing)).data.status in ['reserved','expired'] &&
         getAfter(listingPath(resource.data.listing)).data.status == 'collected' &&
         getAfter(listingPath(resource.data.listing)).data.acceptedRequest == id &&
+        (!hasSwapOffer(resource.data) ||
+          (reservedFor(get(listingPath(resource.data.offeredListing)).data,id) &&
+            getAfter(listingPath(resource.data.offeredListing)).data.status == 'collected')) &&
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) ||
           (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','impactGrams']) &&
             request.resource.data.impactGrams is int &&
@@ -373,15 +439,34 @@ service cloud.firestore {
         resource.data.buyer == request.auth.uid);
       allow create: if signedIn() && validRequest(id, request.resource.data,
         get(listingPath(request.resource.data.listing)).data);
-      allow update: if signedIn() && (resource.data.status == 'pending' || (resource.data.status == 'accepted' && request.auth.uid == resource.data.owner && request.resource.data.status == 'declined')) &&
+      function acceptedOfferValid() {
+        let original=resource.data;
+        let listing=get(listingPath(original.listing)).data;
+        return validOfferMode(listing) && (!('requestedMode' in original) || original.requestedMode == listing.mode) && (listing.mode == 'Swap'
+          ? hasSwapOffer(original) && swapOfferAvailable(original,listing) &&
+            getAfter(listingPath(original.offeredListing)).data.status == 'reserved' &&
+            getAfter(listingPath(original.offeredListing)).data.acceptedRequest == id
+          : !hasSwapOffer(original));
+      }
+      function declineAllowed() {
+        let original=resource.data;
+        return original.status == 'accepted' && hasSwapOffer(original)
+          ? request.auth.uid in [original.owner,original.buyer] &&
+            released(getAfter(listingPath(original.listing)).data) &&
+            released(getAfter(listingPath(original.offeredListing)).data)
+          : request.auth.uid == original.owner;
+      }
+      allow update: if signedIn() && (resource.data.status == 'pending' ||
+        (resource.data.status == 'accepted' && request.resource.data.status == 'declined')) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(
           request.resource.data.status == 'accepted' ? ['status','pickupNote','title','pickup'] : ['status','pickupNote']) &&
         request.resource.data.pickupNote is string && request.resource.data.pickupNote.size() <= 350 && (
           (request.resource.data.status == 'cancelled' && request.auth.uid == resource.data.buyer &&
             request.resource.data.pickupNote == '') ||
-          (request.resource.data.status == 'declined' && request.auth.uid == resource.data.owner &&
+          (request.resource.data.status == 'declined' && declineAllowed() &&
             request.resource.data.pickupNote == '') ||
           (request.resource.data.status == 'accepted' && request.auth.uid == resource.data.owner &&
+            acceptedOfferValid() &&
             request.resource.data.pickupNote.size() > 0 &&
             request.resource.data.title == getAfter(listingPath(resource.data.listing)).data.title &&
             request.resource.data.pickup == getAfter(listingPath(resource.data.listing)).data.pickup &&

@@ -1,8 +1,8 @@
-import * as data from './data.js?v=share-landing-1';
+import * as data from './data.js?v=household-swap-1';
 import {alertsEnabled,changeAlerts,showAlert} from './web-alerts.js?v=community-1';
 import {findAddress,lookupPlaceName} from './address-search.js?v=onboarding-map-1';
 import {mountWelcome,mountAccountWelcome,googleAccountButton} from './welcome.js?v=mobile-welcome-1';
-import {bindListingCamera} from './listing-camera.js?v=food-handoff-1';
+import {bindListingCamera} from './listing-camera.js?v=household-swap-1';
 import {foodNames,impactSource,landfillImpactMg,listedFoodGrams,pickupImpact,rankPickupImpact} from './impact.js?v=public-impact-1';
 import {createMap,getCurrentLocation,distance,encodePhotos,inPickupRange,validPoint,localDateTime,parsePickupCoordinates,defaultPickupDeadline,directionsUrl,expiryCountdown} from './nearby.js?v=onboarding-map-1';
 import {mountRequestPhotos} from './request-photos.js?v=public-impact-1';
@@ -525,10 +525,12 @@ function activeMapMeal(item){
 }
 function listMatches(filters){
   const term=search.trim().toLowerCase();
+  const [offerType,providerType]=(filters.offer||'').split(':');
   return listings.filter(item=>activeMapMeal(item)
     && nearbyListing(item)
     && (filters.category==='All'||filters.category===item.category)
-    && (!filters.offer||filters.offer===item.mode)
+    && (!offerType||offerType===item.mode)
+    && (!providerType||data.isBusinessProvider(item.provider)===(providerType==='business'))
     && (!filters.diet||filters.diet===item.diet)
     && [item.title,item.area,item.provider,item.providerName,item.ingredients].join(' ').toLowerCase().includes(term));
 }
@@ -549,7 +551,10 @@ function openFilters(focusSort=false){
       dietOptions.map(([key,label])=>'<label class="filter-choice"><input type="radio" name="diet" value="'+key+'">'+
       (key?dietBadge(key):label)+'</label>').join('')+'</div></fieldset>'+
       '<section class="filter-group filter-pair"><label>Category<select name="category">'+options(['All',...categories])+'</select></label>'+
-      '<label>Offer type<select name="offer"><option value="">Any offer</option><option value="Share">Free share</option><option value="Swap">Swap</option><option value="Deal">Deal</option></select></label></section>'+
+      '<label>Provider and offer<select name="offer"><option value="">Any provider and offer</option>'+
+      '<option value="Share">All free meals</option><option value="Swap">All swaps</option><option value="Deal">All paid meals</option>'+
+      '<optgroup label="Household"><option value="Share:household">Household · Free</option><option value="Swap:household">Household · Swap</option></optgroup>'+
+      '<optgroup label="Restaurant or store"><option value="Share:business">Restaurant or store · Free</option><option value="Deal:business">Restaurant or store · Paid</option></optgroup></select></label></section>'+
     '</div><div class="filter-footer"><button type="button" class="secondary" id="clearFilters">Clear all</button><button class="primary" type="submit" id="applyBrowseFilters">Show results</button></div></form>');
   const sheet=$('browseFilterForm');
   const defaults={category:'All',offer:'',diet:'',order:'new'};
@@ -794,7 +799,8 @@ function canRepost(item){
   return expiredListing(item)||['removed','collected'].includes(item?.status);
 }
 function canDelist(item){
-  return available(item)||(item?.status==='reserved'&&!expiredListing(item)&&Boolean(item.acceptedRequest));
+  return available(item)||(item?.status==='reserved'&&!expiredListing(item)&&Boolean(item.acceptedRequest)&&
+    !requests.some(r=>r.id===item.acceptedRequest&&r.offeredListing));
 }
 function myListings(){
   const own=user?listings.filter(item=>item.owner===user.uid).sort((a,b)=>b.createdAt-a.createdAt):[];
@@ -832,7 +838,8 @@ function pickupDetails(request){
 function matchDetails(request) {
   if (!request || request.status !== 'accepted' || request.buyer !== user?.uid) return;
   modal('Pickup matched', '<div class="pickup-match"><div class="match-symbol" aria-hidden="true">✓</div><h3>'+escape(request.title)+'</h3>'+
-    '<p>The provider accepted your request. Your pickup details are ready.</p>'+
+    (request.offeredListing?'<p>Your swap was accepted. Bring '+escape(find(request.offeredListing)?.title||'your offered meal')+
+      ' and exchange both meals at the pickup.</p>':'<p>The provider accepted your request. Your pickup details are ready.</p>')+
     pickupDetails(request)+'<div class="actions"><button class="primary" data-pickup-code="'+escape(request.id)+'">Get pickup code</button><button class="primary" data-action="view-pickup">View request</button>'+
     '<button class="secondary" data-action="close">Continue browsing</button></div></div>');
 }
@@ -866,7 +873,10 @@ function myRequests(){
   const markup=rowTitle('Requests')+(!user?noAccount():'<div class="chips">'+['sent','received'].map(x=>'<button class="chip" aria-pressed="'+(requestTab===x)+'" data-tab="'+x+'">'+(x==='sent'?'Sent':'Received')+'</button>').join('')+'</div>'+
   (items.length?items.map(r=>{
     const listing=find(r.listing);
-    const closed=r.status==='pending' && !available(listing);
+    const offer=find(r.offeredListing);
+    const closed=r.status==='pending' && (!available(listing)||
+      (r.requestedMode&&r.requestedMode!==listing.mode)||
+      (listing.mode==='Swap'? !data.canOfferMeal(offer,r.buyer):Boolean(r.offeredListing)));
     const status=closed?'Unavailable':labels[r.status];
     const id=escape(r.id);
     const quantity=listing?.servings>0?listing.servings+' '+(listing.unit||'servings'):'';
@@ -875,7 +885,10 @@ function myRequests(){
       (listing?'<div class="request-photos" data-request-listing="'+escape(listing.id)+'">'+media(listing,'request-photo')+'</div>':'')+
       '<div class="request-card-body"><strong>'+escape(r.status==='pending'&&listing?listing.title:r.title)+'</strong>'+
       (summary?'<p class="muted">'+escape(summary)+'</p>':'')+
-      '<p class="muted">Pickup by '+date(r.status==='pending'&&listing?listing.pickup:r.pickup)+'</p>'+
+      (r.offeredListing?'<p><strong>'+ (received?'Offered in return':'Your meal in return')+'</strong> '+
+        (offer?'<button class="chip" data-item="'+escape(offer.id)+'">'+escape(offer.title)+'</button>':'Meal unavailable')+'</p>':'')+
+      '<p class="muted">Pickup by '+date(offer?Math.min(Date.parse(listing?.pickup||r.pickup),Date.parse(offer.pickup)):
+        r.status==='pending'&&listing?listing.pickup:r.pickup)+'</p>'+
       (r.message&&r.message.trim()!==r.pickupNote?.trim()?'<p>'+escape(r.message)+'</p>':'')+
       pickupProgress(closed?'unavailable':r.status)+pickupDetails(r)+
       (r.status==='accepted'?'<p class="match-phone muted" data-request-phone="'+id+'">Loading contact…</p>':'')+
@@ -883,9 +896,9 @@ function myRequests(){
     (['accepted','collected'].includes(r.status)?'<button class="secondary" data-chat="'+id+'">Pickup chat</button>':'')+
     (!data.isDemo&&r.status==='collected'&&!received&&['Swap','Deal'].includes(listing?.mode)?
       '<button class="secondary" data-rate-pickup="'+id+'">Rate pickup</button>':'')+
-    (r.status==='accepted' && received?'<button class="primary" data-collected="'+id+'">Mark collected</button>':'')+
+    (r.status==='accepted' && received?'<button class="primary" data-collected="'+id+'">'+(offer?'Confirm exchange':'Mark collected')+'</button>':'')+
     (r.status==='accepted' && !received?'<button class="primary" data-pickup-code="'+id+'">Get pickup code</button><button class="secondary" data-match="'+id+'">View pickup</button>'+mapDirections(listing,'secondary'):'')+
-    (r.status==='accepted' && received?'<button class="secondary" data-release="'+id+'">Reopen listing</button>':'')+(r.status==='pending'?(received?(!closed?'<button class="primary" data-accept="'+id+'">Accept</button>':'')+'<button class="secondary" data-response="declined" data-id="'+id+'">Decline</button>':'<button class="secondary" data-response="cancelled" data-id="'+id+'">Cancel</button>'):'')+'</div></div></article>';
+    (r.status==='accepted' && (received||r.offeredListing)?'<button class="secondary" data-release="'+id+'">'+(r.offeredListing?'Cancel swap':'Reopen listing')+'</button>':'')+(r.status==='pending'?(received?(!closed?'<button class="primary" data-accept="'+id+'">Accept</button>':'')+'<button class="secondary" data-response="declined" data-id="'+id+'">Decline</button>':'<button class="secondary" data-response="cancelled" data-id="'+id+'">Cancel</button>'):'')+'</div></div></article>';
   }).join(''):'<div class="empty">No '+requestTab+' requests.</div>'));
   if(main.querySelector('.request-content')&&requestPresentation===markup)return;
   requestPresentation=markup;
@@ -1293,6 +1306,7 @@ const foodRoleNotice='Swap Eat connects the parties. Each party is responsible f
 function showPickupCode(item){
   if (!item || item.status!=='accepted' || item.buyer!==user?.uid) return;
   form('Get pickup code',
+    (item.offeredListing?'<p><strong>Exchange both meals before sharing the pickup code.</strong></p>':'')+
     '<p class="handoff-notice">Only share this code at pickup after inspecting the food. By sharing it, you confirm that you received and accepted the food. You are responsible for deciding whether to accept it and for safe handling and storage after pickup.</p>'+
     '<p class="muted">'+foodRoleNotice+'</p><label class="handoff-check"><input name="ack" type="checkbox" required> I understand and am ready to accept the food.</label>',
     'Reveal code and QR',async({ack})=>{
@@ -1325,6 +1339,7 @@ function confirmCollection(item) {
   form('Confirm collection',
     '<p class="handoff-notice">By confirming the recipient’s code, you confirm that you handed over '+escape(item.title)+
     '. You are responsible for the food you offered, including its safety, storage before handoff, and accurate ingredient and allergen information.</p>'+
+    (item.offeredListing?'<p>Confirm only after you have also received '+escape(find(item.offeredListing)?.title||'the other meal')+'.</p>':'')+
     '<p class="muted">'+foodRoleNotice+'</p>'+
     '<label>Recipient’s four-digit pickup code<input name="pickupCode" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></label>'+
     '<button type="button" class="secondary" id="scanPickupQR">'+icon('camera')+' Scan pickup QR</button>'+
@@ -1673,9 +1688,13 @@ function post(source=null,operation='new'){
   if(businessProfile()&&providerReview?.status!=='approved'){toast(reviewStatus());go('profile');return;}
   const pickupAddress=profile.address;
   const editing=operation==='edit';
+  const allowedOffers=data.offerModes(profile.provider);
+  const business=allowedOffers.includes('Deal');
   const title=editing?'Edit listing':source?'Repost listing':'List food';
   form(title,'<div class="listing-media"><section id="listingCamera" class="listing-camera"><h3>Food photos</h3>'+
-  '<video playsinline muted hidden></video><button type="button" data-camera-open class="secondary">'+icon('camera')+' Open camera</button>'+
+  '<div class="listing-camera-screen"><video playsinline muted hidden></video><button type="button" class="listing-camera-switch" data-camera-switch aria-label="Switch front or rear camera" title="Switch front or rear camera" hidden>'+
+  '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 11-1l3 6M18 17a7 7 0 0 1-11 1l-3-6"/></svg></button></div>'+
+  '<button type="button" data-camera-open class="secondary">'+icon('camera')+' Open camera</button>'+
   '<button type="button" data-camera-capture class="primary" hidden>Take photo</button>'+
   '<button type="button" data-camera-stop class="secondary" hidden>Close camera</button>'+
   '<div class="listing-captures"></div><p class="muted" role="status">'+
@@ -1685,10 +1704,12 @@ function post(source=null,operation='new'){
   '<div class="listing-fields"><label><span class="field-label">'+icon('food')+' Food name</span><input name="title" required maxlength="70" placeholder="e.g. Vegetable biryani" list="foodSuggestions"></label><datalist id="foodSuggestions">'+foodNames.map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>'+
   '<label>Meal description<textarea name="description" rows="3" maxlength="400" placeholder="Describe the meal for the person picking it up."></textarea></label>'+
   '<p id="listingImpactEstimate" class="impact-preview" role="status"></p>'+
-  '<div class="pair"><label>Category<select name="category">'+options(categories)+'</select></label><label>Offer<select name="mode"><option value="Share">Free share</option><option value="Swap">Swap</option><option value="Deal">Paid deal</option></select></label></div>'+
+  '<div class="pair"><label>Category<select name="category">'+options(categories)+'</select></label><label>Offer<select name="mode">'+
+  allowedOffers.map(mode=>'<option value="'+mode+'">'+(mode==='Deal'?'Paid':modeText[mode])+'</option>').join('')+'</select></label></div>'+
   '<label><span class="field-label">'+icon('plate')+' Food type</span><select name="diet" required><option value="">Select Veg or Non-veg</option>'+
     options(diets)+'</select></label>'+
-  '<div class="pair"><label>Quantity<input type="number" name="servings" required min="0.01" max="10000" step="0.01" value="1"></label><label>Unit<select name="unit"><option>servings</option><option>pieces</option><option>kg</option><option>g</option><option>litres</option><option>ml</option></select></label><label>Price in ₹<input type="number" inputmode="decimal" name="price" min="0" max="10000" step="0.01" value="0"></label></div>'+
+  '<div class="pair"><label>Quantity<input type="number" name="servings" required min="0.01" max="10000" step="0.01" value="1"></label><label>Unit<select name="unit"><option>servings</option><option>pieces</option><option>kg</option><option>g</option><option>litres</option><option>ml</option></select></label></div>'+
+  (business?'<label data-price-field hidden>Price in ₹<input type="number" inputmode="decimal" name="price" min="0.01" max="10000" step="0.01" disabled></label>':'')+
   '<label><span class="field-label">'+icon('food')+' Cooked at</span><input type="datetime-local" name="cookedAt" max="'+
     localDateTime(Date.now())+'" '+(!editing||source?.cookedAt?'required':'')+'>'+
     '</label>'+
@@ -1704,9 +1725,10 @@ function post(source=null,operation='new'){
     if ((!editing||source?.cookedAt) && cookedAt===null) throw new Error('Enter the date and time the food was cooked.');
     if (cookedAt!==null && (!Number.isFinite(cookedAt)||cookedAt<=0||cookedAt>Date.now()||cookedAt>=pickup.getTime()))
       throw new Error('Choose a cooked time in the past and before the listing expiry.');
-    const price=Number(values.price||0);
-    const mode=price>0?'Deal':values.mode;
-    if(mode==='Deal'&&price<=0)throw new Error('Enter a price above ₹0 for this deal.');
+    const mode=values.mode;
+    if(!allowedOffers.includes(mode))throw new Error('Choose an offer type available for your provider.');
+    const price=mode==='Deal'?Number(values.price):0;
+    if(!Number.isFinite(price)||(mode==='Deal'&&(price<=0||price>10000)))throw new Error('Enter a price from ₹0.01 to ₹10,000.');
     const approvedPhone=editing?source.publicPhone:profile.showPublicPhone?profile.phone:null;
     const normalizedPhone=(approvedPhone||'').replace(/[ ()-]/g,'');
     const publicPhone=/^\+?[0-9]{7,15}$/.test(normalizedPhone)?normalizedPhone:'';
@@ -1726,19 +1748,21 @@ function post(source=null,operation='new'){
   fields.cookedAt.addEventListener('focus',()=>{fields.cookedAt.max=localDateTime(Date.now());});
   if (source) {
     for (const key of ['title','category','mode','diet','servings','unit','price','description']) {
-      if (source[key]!=null) fields[key].value=source[key];
+      if (fields[key]&&source[key]!=null&&(key!=='mode'||allowedOffers.includes(source.mode))) fields[key].value=source[key];
     }
     if (editing) fields.pickup.value=localDateTime(Date.parse(source.pickup));
     if (editing&&Number.isFinite(source.cookedAt)&&source.cookedAt>0) fields.cookedAt.value=localDateTime(source.cookedAt);
   }
-  const syncPrice=()=>{
-    const paid=listingForm.elements.mode.value==='Deal';
-    listingForm.elements.price.disabled=!paid;
-    listingForm.elements.price.required=paid;
-    if(!paid)listingForm.elements.price.value='0';
-  };
-  listingForm.elements.mode.addEventListener('change',syncPrice);
-  syncPrice();
+  if(fields.price){
+    const syncPrice=()=>{
+      const paid=fields.mode.value==='Deal';
+      fields.price.closest('[data-price-field]').hidden=!paid;
+      fields.price.disabled=!paid;
+      fields.price.required=paid;
+    };
+    fields.mode.addEventListener('change',syncPrice);
+    syncPrice();
+  }
   listingCamera=bindListingCamera($('listingCamera'));
   const estimate=$('listingImpactEstimate');
   const updateEstimate=()=>{
@@ -1795,24 +1819,37 @@ function requestPickup(item){
   if(!withinPickupLimit(item))return toast('Pickups are limited to 3 km from your selected location.');
   if(!user){account();return;}
   if (item.owner===user.uid || requests.some(r=>r.listing===item.id && r.buyer===user.uid)) return toast('You cannot request this listing again.');
-  if (!data.isDemo && !profile?.phone) {askPickupContact(()=>requestPickup(find(item.id)));return;}
+  if(!data.offerModes(item.provider).includes(item.mode))return toast('This offer needs to be updated by its provider.');
   const swap=item.mode==='Swap';
+  const offers=swap?listings.filter(meal=>data.canOfferMeal(meal,user.uid)):[];
+  if(swap&&!offers.length){
+    modal('Offer a swap','<p>Publish a household meal or make one of your meals available to offer it in return.</p>'+
+      (businessProfile()?'':'<button class="primary" data-action="post">List food</button>'));
+    return;
+  }
+  if (!data.isDemo && !profile?.phone) {askPickupContact(()=>requestPickup(find(item.id)));return;}
   const summary = '<div class="basket-summary"><strong>'+escape(item.title)+'</strong><p>'+escape(item.area+' · '+shortTime(item.pickup))+
     '</p><p>'+escape(item.servings+' '+(item.unit||'servings')+' · '+money(item))+'</p>'+
     (item.mode==='Deal'?'<p>Arrange payment at pickup.</p>':'')+'</div>';
-  form(swap?'Offer a swap':'Request food',summary+'<label>'+ (swap?'What can you offer?':'Pickup note (optional)')+'<textarea name="message" rows="3" maxlength="350" '+(swap?'required':'')+'></textarea></label>','Send request',async values=>{
+  const choice=swap?'<label>Your meal to offer<select name="offeredListing" required><option value="">Choose one of your listings</option>'+
+    offers.map(meal=>'<option value="'+escape(meal.id)+'">'+escape(meal.title+' · '+meal.servings+' '+(meal.unit||'servings')+' · '+shortTime(meal.pickup))+'</option>').join('')+'</select></label>':'';
+  form(swap?'Offer a swap':'Request food',summary+choice+'<label>Pickup note (optional)<textarea name="message" rows="3" maxlength="350"></textarea></label>','Send request',async values=>{
     const note=values.message.trim();
-    if(swap&&!note)throw new Error('Enter what you can offer in return.');
+    if(swap&&!data.canOfferMeal(find(values.offeredListing),user.uid))throw new Error('Choose one of your available household listings.');
     if(!withinPickupLimit(find(item.id))) throw new Error('Pickups are limited to 3 km from your selected location.');
-    await data.request(item,note,profile?.phone);
+    await data.request(item,note,profile?.phone,values.offeredListing);
     discovery.clearRequested(item.id);
     dialog.close();requestTab='sent';go('requests');toast('Request sent');
   });
 }
 function accept(item){
   if(!item)return;
+  const offered=find(item.offeredListing);
+  if(item.offeredListing&&!data.canOfferMeal(offered,item.buyer))return toast('The meal offered in return is no longer available.');
   if (!data.isDemo && !profile?.phone) {askPickupContact(()=>accept(requests.find(request=>request.id===item.id)));return;}
-  form('Accept request','<label>Pickup instructions<textarea name="note" rows="3" maxlength="332" required placeholder="Public pickup point and time"></textarea></label>','Accept request',async values=>{
+  form(offered?'Accept swap':'Accept request',
+    (offered?'<p>Exchange <strong>'+escape(item.title)+'</strong> for <strong>'+escape(offered.title)+'</strong> at one pickup. Both meals will be reserved.</p>':'')+
+    '<label>Pickup instructions<textarea name="note" rows="3" maxlength="332" required placeholder="Public pickup point and time"></textarea></label>',offered?'Accept swap':'Accept request',async values=>{
     if(!values.note.trim())throw new Error('Enter pickup instructions.');
     await data.respond(item,'accepted',values.note.trim(),profile?.phone);dialog.close();toast('Request accepted');
   });
@@ -1908,7 +1945,14 @@ document.addEventListener('click',async e=>{
     if(d.request)requestPickup(find(d.request));
     if(d.auth)account(d.auth);
     if(d.accept)accept(requests.find(r=>r.id===d.accept));
-    if(d.release){await data.release(requests.find(r=>r.id===d.release));toast('Listing reopened');}
+    if(d.release){
+      const request=requests.find(r=>r.id===d.release);
+      if(request?.offeredListing){
+        form('Cancel swap','<p>Both meals will become available again if they are still within their pickup deadlines.</p>','Cancel swap',async()=>{
+          await data.release(request);dialog.close();toast('Swap cancelled');
+        });
+      }else if(request){await data.release(request);toast('Listing reopened');}
+    }
     if(d.withdraw)delistMeal(find(d.withdraw));
     if(d.response){
       btn.disabled=true;
