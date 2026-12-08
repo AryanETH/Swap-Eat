@@ -57,11 +57,12 @@ body{margin:0}button,input,select,textarea{font:inherit}button{cursor:pointer;co
   .landing-guide {margin:16px 0 26px}
 }
 
+:root { --loading-shimmer:linear-gradient(100deg,#dedede 18%,#f3f3f3 50%,#dedede 82%); }
 .media.thumbnail-loading::after {
   content:"";
   position:absolute;
   inset:0;
-  background:linear-gradient(100deg,#e7e9e4 25%,var(--paper) 50%,#e7e9e4 75%) 100% 0 / 220% 100%;
+  background:var(--loading-shimmer) 100% 0 / 220% 100%;
   animation:thumbnail-shimmer 1.35s linear infinite;
 }
 .media.thumbnail-loading .badge {z-index:1}
