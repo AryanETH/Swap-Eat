@@ -387,12 +387,44 @@
 .booting>header,.booting>#bottom{display:none}
 .page-skeleton{display:grid;gap:13px;width:min(100%,480px);padding:18px 0;margin:auto}
 .page-skeleton>span,.page-skeleton>div,img.image-loading,.welcome-image.image-loading,.swipe-photo.thumbnail-loading{
-  background-image:linear-gradient(100deg,var(--sage-tint) 12%,var(--paper) 48%,var(--sage-tint) 85%);
-  background-size:200% 100%;animation:thumbnail-shimmer 1.35s linear infinite
+  background-image:var(--loading-shimmer);
+  background-position:100% 0;background-size:200% 100%;animation:thumbnail-shimmer 1.35s linear infinite
 }
 .page-skeleton>span{height:16px;border-radius:6px;width:60%}
 .page-skeleton>span:first-child{height:30px;width:45%}
 .page-skeleton>div{height:clamp(235px,52vh,410px);border-radius:24px}
+.loading-steam{display:none;position:fixed;inset:0;z-index:2;overflow:hidden;pointer-events:none}
+#main:has(>.page-skeleton)+.loading-steam{display:block}
+.loading-steam::after{
+  content:"";position:absolute;inset:auto 0 0;height:22vh;
+  background:linear-gradient(0deg,#b1b1b128,transparent);
+}
+.loading-steam>span{
+  position:absolute;left:var(--origin);bottom:-25vh;
+  width:clamp(138px,29vw,410px);height:clamp(200px,48vh,560px);
+  background:
+    radial-gradient(ellipse 35% 21% at 44% 76%,#a2a2a2b0,transparent 100%),
+    radial-gradient(ellipse 30% 22% at 61% 58%,#b0b0b099,transparent 100%),
+    radial-gradient(ellipse 42% 22% at 49% 38%,#bbbbbb80,transparent 100%),
+    radial-gradient(ellipse 37% 19% at 35% 23%,#c9c9c970,transparent 100%),
+    radial-gradient(ellipse 32% 19% at 62% 14%,#f9f9f9a0,transparent 100%);
+  filter:blur(clamp(7px,1.4vw,19px));opacity:0;
+  animation:loading-steam-rise var(--duration) ease-out var(--delay) infinite;
+}
+.loading-steam>span:nth-child(1){--origin:3%;--drift:8vw;--duration:10s;--delay:-2s}
+.loading-steam>span:nth-child(2){--origin:17%;--drift:-6vw;--duration:12s;--delay:-7s}
+.loading-steam>span:nth-child(3){--origin:33%;--drift:7vw;--duration:9s;--delay:-4s}
+.loading-steam>span:nth-child(4){--origin:49%;--drift:-8vw;--duration:13s;--delay:-1s}
+.loading-steam>span:nth-child(5){--origin:66%;--drift:9vw;--duration:11s;--delay:-6s}
+.loading-steam>span:nth-child(6){--origin:82%;--drift:-6vw;--duration:10s;--delay:-8s}
+.loading-steam>span:nth-child(7){--origin:99%;--drift:-9vw;--duration:12s;--delay:-4s}
+@keyframes loading-steam-rise{
+  0%{opacity:0;transform:translate(-50%,12vh) rotate(-9deg) scale(.56)}
+  24%{opacity:.62}
+  52%{opacity:.41;transform:translate(calc(-50% - var(--drift)*.38),-55vh) rotate(13deg) scale(.94,1.1)}
+  78%{opacity:.21}
+  100%{opacity:0;transform:translate(calc(-50% + var(--drift)),-126vh) rotate(-18deg) scale(1.46,1.3)}
+}
 img.image-loading{color:transparent}
 .welcome-photo>.welcome-image.image-loading{background-position:0 0}
 .swipe-action-icon{width:clamp(42px,14vw,64px);height:39px;border-radius:13px}
@@ -403,6 +435,7 @@ img.image-loading{color:transparent}
 #pickupScanStatus:empty,#listingImpactEstimate:empty,#handoffQRStatus:empty{display:none}
 @media(prefers-reduced-motion:reduce){
   .page-skeleton>span,.page-skeleton>div,img.image-loading,.welcome-image.image-loading,.swipe-photo.thumbnail-loading{animation:none}
+  .loading-steam>span{display:none}
 }
 
 
