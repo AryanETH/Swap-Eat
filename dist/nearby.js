@@ -1,4 +1,4 @@
-/* global L */
+const L = globalThis.L; // Leaflet is loaded as a global by the CDN script in index.html
 export const pickupRadiusKm = 3;
 
 export function validPoint(point) {

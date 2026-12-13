@@ -1,4 +1,4 @@
-/* global L */
+const L = globalThis.L; // Leaflet is loaded as a global by the CDN script in index.html
 import * as data from './data.js?v=request-identity-1';
 import {alertsEnabled,changeAlerts,showAlert} from './web-alerts.js?v=community-1';
 import {findAddress,lookupPlaceName} from './address-search.js?v=onboarding-map-1';
