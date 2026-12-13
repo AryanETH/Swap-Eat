@@ -1,3 +1,4 @@
+/* global L */
 export const pickupRadiusKm = 3;
 
 export function validPoint(point) {

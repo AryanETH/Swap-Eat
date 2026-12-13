@@ -1,3 +1,4 @@
+/* global L */
 import * as data from './data.js?v=request-identity-1';
 import {alertsEnabled,changeAlerts,showAlert} from './web-alerts.js?v=community-1';
 import {findAddress,lookupPlaceName} from './address-search.js?v=onboarding-map-1';
