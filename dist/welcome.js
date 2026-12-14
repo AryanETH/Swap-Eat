@@ -1,3 +1,4 @@
+import {mountGame} from './game.js?v=catch-1';
 const stories=[
   ['Find food around you','See extra portions from kitchens and neighbours nearby.','Two neighbours share a yellow Swap Eat tiffin at the door'],
   ['Choose how to share','Offer a free portion, arrange a swap, or find a paid deal.','Roti, dal, vegetables and rice in yellow Swap Eat takeaway boxes'],
@@ -26,6 +27,7 @@ export function mountWelcome(main){
       <div class="video-landing-top">
         <a class="landing-wordmark" href="#home" aria-label="Swap Eat home" data-testid="landing-wordmark-link"><img src="./swap-eat-logo.png" alt="" width="36" height="36">Swap<span>Eat</span></a>
         <div class="landing-nav">
+          <button type="button" class="welcome-game" data-testid="landing-game-button" aria-label="Play the Swap Eat catch game"><svg viewBox="0 0 24 24" aria-hidden="true" style="width:17px;height:17px;vertical-align:-3px;margin-right:6px"><path d="M6 9h12a4 4 0 0 1 4 4v2.5a3.5 3.5 0 0 1-6.4 1.96L14.6 16H9.4l-1 1.46A3.5 3.5 0 0 1 2 15.5V13a4 4 0 0 1 4-4zm1.5 3v1.5H6V15h1.5v1.5H9V15h1.5v-1.5H9V12H7.5zm9.25 1a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5zm-3 2a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5z" fill="currentColor" stroke="none"/></svg>Play</button>
           <button type="button" class="welcome-leaderboard" data-action="leaderboard" data-testid="landing-leaderboard-button">Impact leaderboard</button>
         </div>
       </div>
@@ -42,7 +44,10 @@ export function mountWelcome(main){
   const sync=()=>{if(reducedMotion.matches){video.pause();video.removeAttribute('autoplay');}else video.play().catch(()=>{});};
   reducedMotion.addEventListener('change',sync);
   sync();
-  return ()=>reducedMotion.removeEventListener('change',sync);
+  let game=null;
+  const gameBtn=main.querySelector('[data-testid="landing-game-button"]');
+  if(gameBtn)gameBtn.onclick=()=>{if(!game)game=mountGame(main.querySelector('.video-landing'),{onExit:()=>{game.cleanup();game=null;}});};
+  return ()=>{reducedMotion.removeEventListener('change',sync);game&&game.cleanup();game=null;};
 }
 
 export function mountAccountWelcome(main){
