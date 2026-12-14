@@ -20,20 +20,20 @@ export function mountWelcome(main){
   main.innerHTML=`
     <div class="swap-landing video-landing">
       <video class="hero-video" autoplay muted loop playsinline preload="auto" disablepictureinpicture
-        aria-hidden="true" tabindex="-1"
+        aria-hidden="true" tabindex="-1" data-testid="landing-hero-video"
         src="https://customer-assets-jai6qajn.emergentagent.net/job_swap-and-eat--0xgkmi11/artifacts/e1d5970a64d807e0_1214%281%29.mp4"></video>
       <div class="hero-shade" aria-hidden="true"></div>
       <div class="video-landing-top">
-        <a class="landing-wordmark" href="#home" aria-label="Swap Eat home"><img src="./swap-eat-logo.png" alt="" width="36" height="36">Swap<span>Eat</span></a>
+        <a class="landing-wordmark" href="#home" aria-label="Swap Eat home" data-testid="landing-wordmark-link"><img src="./swap-eat-logo.png" alt="" width="36" height="36">Swap<span>Eat</span></a>
         <div class="landing-nav">
-          <button type="button" class="welcome-leaderboard" data-action="leaderboard">Impact leaderboard</button>
+          <button type="button" class="welcome-leaderboard" data-action="leaderboard" data-testid="landing-leaderboard-button">Impact leaderboard</button>
         </div>
       </div>
       <div class="video-landing-bottom">
         <h1 id="swap-landing-title" tabindex="-1">Good food.<br><em>Closer to home.</em></h1>
         <div class="landing-account-buttons">
-          <button type="button" class="primary" data-route="create-account">Create account</button>
-          <button type="button" class="secondary" data-auth="signin">Log in</button>
+          <button type="button" class="primary" data-route="create-account" data-testid="landing-create-account-button">Create account</button>
+          <button type="button" class="secondary" data-auth="signin" data-testid="landing-login-button">Log in</button>
         </div>
       </div>
     </div>`;
@@ -59,7 +59,7 @@ export function mountAccountWelcome(main){
         </div>
       </div>
       <div class="account-welcome-panel">
-        <a class="account-home-link" href="#home">Back to Swap Eat</a>
+        <a class="account-home-link" href="#home" data-testid="account-back-link">Back to Swap Eat</a>
         <div class="account-welcome-content">
           <img src="./swap-eat-logo.png" alt="" width="58" height="58">
           <h1 id="accountWelcomeTitle" tabindex="-1">Welcome to <span>Swap Eat</span></h1>

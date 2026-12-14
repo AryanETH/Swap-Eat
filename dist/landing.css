@@ -182,7 +182,11 @@
     z-index:-1;inset:0;
     background:linear-gradient(180deg,transparent 24%,#101a1529 46%,#101a15e8 76%,#101a15 100%);
   }
-  .account-home-link,.account-welcome-content>img{display:none}
+  .account-welcome-content>img{display:none}
+  .account-home-link{
+    position:relative;inset:auto;grid-row:1;grid-column:1;justify-self:end;align-self:center;z-index:3;
+    color:#fdf7e4;font-weight:750;
+  }
   .account-welcome-content h1{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
   .account-welcome-content>p:not(.error){display:none}
   .account-caption{
