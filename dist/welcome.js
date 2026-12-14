@@ -17,89 +17,32 @@ export function googleAccountButton(){
 
 
 export function mountWelcome(main){
-  const categoryList=categories.map(category=>`<li>${category}</li>`).join('');
   main.innerHTML=`
-    <div class="swap-landing">
-      <div class="landing-top">
+    <div class="swap-landing video-landing">
+      <video class="hero-video" autoplay muted loop playsinline preload="auto" disablepictureinpicture
+        aria-hidden="true" tabindex="-1"
+        src="https://customer-assets-jai6qajn.emergentagent.net/job_swap-and-eat--0xgkmi11/artifacts/e1d5970a64d807e0_1214%281%29.mp4"></video>
+      <div class="hero-shade" aria-hidden="true"></div>
+      <div class="video-landing-top">
         <a class="landing-wordmark" href="#home" aria-label="Swap Eat home"><img src="./swap-eat-logo.png" alt="" width="36" height="36">Swap<span>Eat</span></a>
         <div class="landing-nav">
-          <button type="button" data-welcome-scroll>How it works</button>
           <button type="button" class="welcome-leaderboard" data-action="leaderboard">Impact leaderboard</button>
         </div>
       </div>
-      <section class="landing-main-hero" aria-labelledby="swap-landing-title">
-        <div class="landing-hero-copy">
-          <h1 id="swap-landing-title">Good food.<br><em>Closer to home.</em></h1>
-          <p>Find extra portions from neighbouring homes, cafés and kitchens. Share a meal, make a swap, or pick up a deal.</p>
-          <div class="landing-account-buttons">
-            <button type="button" class="primary" data-route="create-account">Create account</button>
-            <button type="button" class="secondary" data-auth="signin">Log in</button>
-          </div>
-        </div>
-        <div class="landing-bag-stage">
-          <div class="landing-bag-layer"><img class="landing-main-bag" src="./swapeat-hero-bag.webp" alt="" width="676" height="740" fetchpriority="high"></div>
-          <img class="landing-accent-bag" src="./swapeat-bakery-bag.webp" alt="" width="457" height="500">
-        </div>
-      </section>
-      <section class="landing-strip" aria-label="Food you can find">
-        <div class="landing-ticker">
-          <ul>${categoryList}</ul>
-        </div>
-      </section>
-      <section class="landing-guide-section" aria-labelledby="landing-guide-title">
-        <div class="landing-guide-head" data-landing-reveal>
-          <h2 id="landing-guide-title" tabindex="-1">From someone’s kitchen<br>to your table.</h2>
-          <p>Here’s how sharing and collecting food works on Swap Eat.</p>
-        </div>
-        <div class="landing-guide-card" data-landing-reveal>
-          <div class="landing-scenes" aria-label="Food sharing photos">
-            ${storySlides()}
-          </div>
-          <div class="landing-scene-copy">
-            <div class="landing-scene-description" data-story-copy>
-              <h3></h3><p></p>
-            </div>
-            <div class="landing-scene-controls">
-              <button type="button" class="landing-arrow" data-landing-prev aria-label="Previous step">&#8592;</button>
-              <div class="landing-scene-dots">${storyDots()}</div>
-              <button type="button" class="landing-arrow" data-landing-next aria-label="Next step">&#8594;</button>
-            </div>
-          </div>
-        </div>
-      </section>
-      <section class="landing-share-panel" data-landing-reveal>
-        <div>
-          <h2>Have a little extra?</h2>
-          <p>List a meal from your household, restaurant, or store and choose where people can pick it up.</p>
+      <div class="video-landing-bottom">
+        <h1 id="swap-landing-title" tabindex="-1">Good food.<br><em>Closer to home.</em></h1>
+        <div class="landing-account-buttons">
           <button type="button" class="primary" data-route="create-account">Create account</button>
+          <button type="button" class="secondary" data-auth="signin">Log in</button>
         </div>
-        <img src="./swapeat-bakery-bag.webp" alt="" width="457" height="500" loading="lazy" decoding="async">
-      </section>
-      <footer class="landing-bottom">
-        <span>Swap Eat</span>
-        <a href="mailto:swapeatmail@gmail.com">Support</a>
-      </footer>
+      </div>
     </div>`;
-
-  const root=main.firstElementChild;
-  const guide=root.querySelector('.landing-guide-card');
-  const deck=mountStoryDeck(guide);
-  const observer=new IntersectionObserver(entries=>{
-    for(const entry of entries){
-      if(entry.target===guide)deck.setVisible(entry.isIntersecting);
-      if(entry.isIntersecting){
-        entry.target.classList.add('is-revealed');
-        if(entry.target!==guide)observer.unobserve(entry.target);
-      }
-    }
-  },{threshold:.18});
-  root.querySelectorAll('[data-landing-reveal]').forEach(section=>observer.observe(section));
-  root.querySelector('[data-welcome-scroll]').onclick=()=>{
-    const title=root.querySelector('#landing-guide-title');
-    title.focus({preventScroll:true});
-    title.scrollIntoView({behavior:deck.reducedMotion.matches?'instant':'smooth',block:'start'});
-  };
-  return ()=>{observer.disconnect();deck.stop();};
+  const video=main.querySelector('.hero-video');
+  const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+  const sync=()=>{if(reducedMotion.matches){video.pause();video.removeAttribute('autoplay');}else video.play().catch(()=>{});};
+  reducedMotion.addEventListener('change',sync);
+  sync();
+  return ()=>reducedMotion.removeEventListener('change',sync);
 }
 
 export function mountAccountWelcome(main){
